@@ -742,7 +742,8 @@ struct IslandStatusCard: View {
         let card = activity.map(IslandPresentation.workingCard) ?? (title: "Working…", step: nil)
         let scope = activity?.stopScope ?? .thread
         return VStack(alignment: .leading, spacing: IslandStyle.gap) {
-            if let kind = activity?.kind, kind != .chat {
+            // The header already says "Scheduled" or "Trigger" with a tinted spinner; only a task needs an eyebrow.
+            if let kind = activity?.kind, kind == .task {
                 VStack(alignment: .leading, spacing: 4) {
                     kindEyebrow(kind)
                     Text(card.title)
@@ -860,8 +861,10 @@ struct IslandStatusCard: View {
                     Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(IslandStyle.white(IslandStyle.tertiary))
                         .frame(width: 14, height: 12).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 3 }
-                    (Text(summary).foregroundStyle(IslandStyle.white(IslandStyle.secondary))
-                        + Text(site.map { " · \($0)" } ?? "").foregroundStyle(IslandStyle.white(IslandStyle.tertiary)))
+                    let summaryText = Text(summary).foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+                    (site.map {
+                        Text("\(summaryText)\(Text(" · \($0)").foregroundStyle(IslandStyle.white(IslandStyle.tertiary)))")
+                    } ?? summaryText)
                         .font(IslandStyle.caption)
                         .lineLimit(1).truncationMode(.tail)
                 }

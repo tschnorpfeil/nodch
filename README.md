@@ -12,15 +12,18 @@ working on. It does a few things and hands everything else to Nod:
 
 - **Ask.** <kbd>⌥ Space</kbd> opens a prompt and starts listening. Speak, and your words appear as you say them; type,
   and the microphone steps aside. Drag files toward the notch and the island opens into a drop target for them.
-- **Follow.** While Nod works, the island shows the current step and a timer, with a button to stop the task or stop all work.
+- **Follow.** While Nod works, the island shows the current step, recently finished steps and a timer, with a button to
+  stop the task or stop all work. When multiple tasks, scheduled runs or triggers run in parallel, a `+N` badge shows
+  in the wing and the open card lists what else is running.
 - **Read.** When Nod finishes while the island is closed, it says **Answer ready** until you open it. The answer
-  shows in full, with its formatting, above the prompt, so you can follow up.
+  shows in full, with its formatting, above the prompt, so you can follow up. Self-contained Nod cards show a short
+  summary with a jump to Nod for the full card.
 - **Answer.** When Nod asks you something, its choices are buttons and the keyboard is already in nodch: pick with
-  the arrow keys or type your own answer.
-- **Approve.** When Nod wants to act, you can review the action and decide. If Nod shortens the preview, use
-  **Review in Nod** to read the full action and approve it there.
+  the arrow keys, type your own answer, or **Dismiss** the question in Nod.
+- **Approve.** When Nod wants to act, you can review the action (including which task or schedule asked) and decide. If
+  Nod shortens the preview, use **Review in Nod** to read the full action and approve it there.
 - **Go deeper.** <kbd>⌘ Return</kbd> opens your connected Nod in the browser when the card shows work, a decision
-  or a result. A task card opens **Scheduled**. A question, approval or answer opens **Chat**.
+  or a result. A task, scheduled run or parallel work card opens **Scheduled**. A question, approval or answer opens **Chat**.
 
 nodch has no chat of its own. It talks to your running Nod over Nod's HTTP API.
 
