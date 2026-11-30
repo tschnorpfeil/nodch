@@ -160,7 +160,7 @@ public struct NodStateMapper: Sendable {
                                          since: Self.date(activity.since) ?? now,
                                          doing: WorkActivity.Doing(rawValue: activity.doing) ?? .model,
                                          taskID: activity.taskId, scheduleID: activity.scheduleId,
-                                         recent: Array(recent.suffix(4)), kind: Self.kind(activity),
+                                         recent: Array(recent.prefix(4)), kind: Self.kind(activity),
                                          alsoRunning: Self.alsoRunning(activities, except: primary, now: now)))
         }
         let latest = state.turns.max { $0.createdAt < $1.createdAt }

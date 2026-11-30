@@ -190,20 +190,20 @@ import NodchCore
                 check(approval.question == "Finished", "v0.10.5: a blank card question falls back to the message text")
             } else { check(false, "v0.10.5: a blank card question falls back to the message text") }
 
-            // Activity: the last four finished steps with a summary, and the scheduled run it belongs to.
+            // Activity: the four newest finished steps with a summary (Nod orders recent newest-first), and its schedule id.
             let schedule = "00000000-0000-4000-8000-0000000000e2"
             let scheduled = try edited(fixture(status: "running", activity: true)) { json in
                 var items = json["activity"] as! [[String: Any]]
                 items[0]["scheduleId"] = schedule; items[0]["runId"] = "00000000-0000-4000-8000-0000000000e3"
-                items[0]["recent"] = (1...6).map { ["id": "r\($0)", "summary": $0 == 5 ? " " : " Step \($0) ", "site": $0 == 6 ? "example.org" : NSNull()] }
+                items[0]["recent"] = (1...6).map { ["id": "r\($0)", "summary": $0 == 2 ? " " : " Step \($0) ", "site": $0 == 1 ? "example.org" : NSNull()] }
                 json["activity"] = items
             }
             check(scheduled.activity?.first?.runId?.hasSuffix("e3") == true && scheduled.activity?.first?.recent?.count == 6,
                   "v0.10.5: Activity decodes recent, scheduleId and runId")
             if case .working(let work) = mapper.map(scheduled, now: now) {
-                check(work.scheduleID == schedule && work.recent.map(\.id) == ["r2", "r3", "r4", "r6"]
-                      && work.recent.first?.summary == "Step 2" && work.recent.last?.site == "example.org",
-                      "v0.10.5: working keeps the last four steps with a summary and the schedule id")
+                check(work.scheduleID == schedule && work.recent.map(\.id) == ["r1", "r3", "r4", "r5"]
+                      && work.recent.first?.summary == "Step 1" && work.recent.first?.site == "example.org",
+                      "v0.10.5: working keeps the four newest steps with a summary in server order and the schedule id")
             } else { check(false, "v0.10.5: working keeps recent steps") }
 
             // Planning: a planning step fills a running turn without activity; planning alone shows as work.

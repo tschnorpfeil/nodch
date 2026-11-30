@@ -771,7 +771,7 @@ struct IslandStatusCard: View {
                     }
                 }
             } }
-            if let recent = activity?.recent, !recent.isEmpty { trail(Array(recent.suffix(4))) }
+            if let recent = activity?.recent, !recent.isEmpty { trail(Array(recent.prefix(4))) }
             if let others = activity?.alsoRunning, !others.isEmpty { alsoRunning(others) }
             if let error = model.actionError { IslandErrorLine(text: error) }
             HStack(spacing: IslandStyle.buttonGap) {
@@ -851,7 +851,7 @@ struct IslandStatusCard: View {
         }
     }
 
-    /// Steps Nod already finished, oldest first, quieter than the live step above them.
+    /// Steps Nod already finished, newest first (as Nod sends them), quieter than the live step above them.
     private func trail(_ steps: [WorkActivity.RecentStep]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(steps) { step in

@@ -104,7 +104,10 @@ final class IslandController {
     func showHotkey(_ status: HotkeyStatus) { model.hotkey = status.inEffect?.display }
 
     private func observe() {
-        withObservationTracking { _ = model.store.state } onChange: { [weak self] in
+        withObservationTracking {
+            _ = model.store.state
+            _ = model.store.answer
+        } onChange: { [weak self] in
             Task { @MainActor in
                 self?.stateChanged()
                 self?.observe()
@@ -129,10 +132,15 @@ final class IslandController {
             model.answerReady = true
             model.keptAnswerID = model.store.answer?.id
             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-        } else if model.answerReady, IslandPresentation.endsAnswerReady(new) {
-            // New work, a question, an approval or a failure takes the island; the unread answer still opens with the
-            // prompt. A dropped connection (offline) does not: once back, the island says "Answer ready" again.
+        } else if model.answerReady,
+                  IslandPresentation.endsAnswerReady(new, answer: model.store.answer, kept: model.keptAnswerID) {
+            // New work, a question, an approval, a failure, or a cleared/replaced chat ends "Answer ready".
+            // A dropped connection (offline) keeps it while the answer stays: once back, the island says "Answer ready" again.
             model.answerReady = false
+        }
+        if model.keptAnswerID != nil,
+           model.store.answer == nil || model.store.answer?.id != model.keptAnswerID {
+            model.keptAnswerID = nil
         }
         if let text = IslandPresentation.announcement(from: old, to: new, answerArrived: arrived, shortcut: model.hotkey) {
             model.announce(text)

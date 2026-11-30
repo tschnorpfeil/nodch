@@ -34,7 +34,7 @@ public struct WorkActivity: Equatable, Sendable {
     public var taskID: String?
     /// Nod's `scheduleId`: the activity is a scheduled run, shown on Nod's tasks page.
     public var scheduleID: String?
-    /// One step Nod finished in this activity (`Activity.recent`), oldest first.
+    /// One step Nod finished in this activity (`Activity.recent`), newest first (as Nod sends them).
     public struct RecentStep: Equatable, Sendable, Identifiable {
         public var id: String
         public var summary: String

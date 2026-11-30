@@ -14,11 +14,11 @@ enum IslandSamples {
         title: "Morning inbox triage", step: "Drafting a reply to the landlord", site: "mail.google.com",
         since: Date().addingTimeInterval(-96), doing: .tool, taskID: taskID, scheduleID: "demo-schedule-1",
         recent: [
-            .init(id: "r1", summary: "Read **12** unread emails", site: "mail.google.com"),
-            .init(id: "r2", summary: "Archived **7** newsletters"),
+            .init(id: "r1", summary: "Summarised the thread from the property manager"),
+            .init(id: "r2", summary: "Flagged the electricity bill as due on Monday"),
             .init(id: "r3", summary: "Checked the calendar for a free slot next week to move the dentist appointment", site: "calendar.google.com"),
-            .init(id: "r4", summary: "Flagged the electricity bill as due on Monday"),
-            .init(id: "r5", summary: "Summarised the thread from the property manager"),
+            .init(id: "r4", summary: "Archived **7** newsletters"),
+            .init(id: "r5", summary: "Read **12** unread emails", site: "mail.google.com"),
         ]))
 
     /// Other work Nod runs at the same time: a task, a scheduled run and a background trigger.

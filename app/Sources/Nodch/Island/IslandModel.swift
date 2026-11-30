@@ -145,7 +145,7 @@ import Observation
             return .init(approval: approval != nil, approvable: approval?.0.approvableHere ?? true, stop: activity != nil)
         }
         let field = draft.display.trimmingCharacters(in: .whitespacesAndNewlines)
-        return .init(picks: asking?.question?.multiple == true && !picked.isEmpty && field.isEmpty && !draft.sending,
+        return .init(picks: asking?.question?.multiple == true && !picked.isEmpty && field.isEmpty && !draft.sending && !dismissing,
                      answer: shownAnswer != nil)
     }
     var approval: (PendingApproval, more: Int)? {
@@ -360,7 +360,8 @@ import Observation
         }
         dismissing = true
         actionError = nil
-        if draft.voice.isActive { perform(draft.closed()) }
+        submittedTo = nil
+        perform(draft.closed())
         Task {
             do {
                 try await actions.dismiss(question: asked)

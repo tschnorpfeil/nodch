@@ -97,6 +97,15 @@ public enum IslandPresentation {
         [.working, .needsYou, .failed].contains(tone(state))
     }
 
+    /// Also ends "Answer ready" when the snapshot no longer carries the unread answer (e.g. `/clear` in Nod or
+    /// switching servers). A dropped connection keeps it as long as the store still holds that answer.
+    public static func endsAnswerReady(_ state: IslandState, answer: NodAnswer?, kept: String?) -> Bool {
+        if endsAnswerReady(state) { return true }
+        guard let answer else { return true }
+        if let kept, answer.id != kept { return true }
+        return false
+    }
+
     /// The UserDefaults key that remembers the login offer was shown and answered, either way.
     public static let loginOfferedKey = "nodch.loginOffered"
 
