@@ -3,6 +3,37 @@
 All notable changes to nodch are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.5.0 — 2026-11-30
+
+### Added
+- Parallel work indicators: when Nod runs multiple tasks, scheduled runs or triggers at the same time, the working wing
+  and card header carry a quiet `+N` badge (tinted warm when a scheduled run or trigger is among them), and the open
+  card lists the other running work under **Also running**.
+- Scheduled runs and background triggers carry a tinted spinner and a subtle clock or bolt sign when shown in front.
+- Recently finished steps (`activity.recent`, newest first, up to four) appear quietly under the live step on the open
+  working card.
+- An explicit **Dismiss** button on Nod's open questions dismisses the question in Nod once (never triggered by Escape,
+  guarded against stray clicks, and keeping any typed words or attached files in the prompt).
+- Approvals, questions and answers show which task or scheduled run they belong to (`Message.work`), and approvals use
+  Nod's shorter card question and custom decline label when provided.
+- Self-contained Nod rich cards (`Message.presentation`) without plain text now show a short summary in the island with
+  a jump to Nod for the full card.
+
+### Changed
+- Synced with Nod `v0.10.5`: pure choice picks on open card interactions use `POST /api/interactions/:id/select`, closed
+  interactions close the question locally, startup task planning (`planningTasks`/`planningStep`) shows as work, and
+  **Open Nod** opens **Scheduled** (`/tasks`) for scheduled runs and parallel work.
+- Choice buttons adopt hover and pressed feedback with Reduce Motion support (adapted from Pippa `v1.2.0`).
+- Updated the real-server contract test fixture to unmodified Nod `v0.10.5` (`407cc05`).
+
+### Fixed
+- Clearing chat in Nod (`chatClearedAt`) resets nodch's conversation state and clears a stale **Answer ready** indicator.
+- Clicking **Dismiss** while dictation is finalizing cancels the pending send instead of submitting it alongside the
+  dismissal.
+- Held `Return`, `Shift-Return` and `Escape` key repeats no longer double-submit or repeat newlines in the prompt,
+  re-opening an already presented card returns early, the drag pasteboard is only read when the island can accept a drop,
+  and the elapsed-time ticker no longer polls `NSScreen.screens` every second (adapted from Pippa `v1.2.0`).
+
 ## 0.4.0 — 2026-11-18
 
 ### Added

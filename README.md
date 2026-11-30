@@ -5,7 +5,7 @@ questions and approve what it wants to do, without leaving the app you are in.
 
 **Unofficial.** nodch is an independent project and is not affiliated with or endorsed by n8n.
 
-<p align="center"><img src="docs/images/tour.gif" width="620" alt="A tour of nodch in the notch: dictating a prompt, Nod working, its answer, a question with choices, and an approval for sending an email"></p>
+<p align="center"><img src="docs/images/tour.gif" width="620" alt="A tour of nodch in the notch: dictating a prompt, following parallel tasks, schedules and triggers, seeing finished steps under the live one, reading an answer, answering a question with choices and Dismiss, and approving a scheduled action"></p>
 
 nodch lives in the MacBook notch, or at the top of the screen on displays without one, on the display you are
 working on. It does a few things and hands everything else to Nod:
@@ -29,8 +29,9 @@ nodch has no chat of its own. It talks to your running Nod over Nod's HTTP API.
 
 | | |
 |---|---|
-| <img src="docs/images/dictation.png" alt="The quick prompt listening, with the spoken words in the field"> | <img src="docs/images/question.png" alt="Nod's question with three choices"> |
-| <img src="docs/images/approval.png" alt="An approval card for sending an email, with Decline and Approve"> | <img src="docs/images/settings.png" alt="nodch Settings with the Nod server address and token"> |
+| <img src="docs/images/parallel.png" alt="Nod working with a +3 badge and Also running list for parallel tasks, scheduled runs and triggers"> | <img src="docs/images/recent.png" alt="A scheduled run in the notch with recently finished steps under the live step"> |
+| <img src="docs/images/dictation.png" alt="The quick prompt listening, with the spoken words in the field"> | <img src="docs/images/question.png" alt="A task question from Nod with choice buttons and a Dismiss action"> |
+| <img src="docs/images/approval.png" alt="A scheduled approval card with custom decline label and Approve"> | <img src="docs/images/settings.png" alt="nodch Settings with the Nod server address and token"> |
 
 ## Install
 
