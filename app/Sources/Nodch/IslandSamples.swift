@@ -9,6 +9,18 @@ enum IslandSamples {
         .working(WorkActivity(title: title, step: step, site: site, since: Date().addingTimeInterval(-seconds), doing: .tool,
                               taskID: taskID))
     }
+    /// A scheduled run with the steps Nod already finished under the live one.
+    static let workingRecent = IslandState.working(WorkActivity(
+        title: "Morning inbox triage", step: "Drafting a reply to the landlord", site: "mail.google.com",
+        since: Date().addingTimeInterval(-96), doing: .tool, taskID: taskID, scheduleID: "demo-schedule-1",
+        recent: [
+            .init(id: "r1", summary: "Read **12** unread emails", site: "mail.google.com"),
+            .init(id: "r2", summary: "Archived **7** newsletters"),
+            .init(id: "r3", summary: "Checked the calendar for a free slot next week to move the dentist appointment", site: "calendar.google.com"),
+            .init(id: "r4", summary: "Flagged the electricity bill as due on Monday"),
+            .init(id: "r5", summary: "Summarised the thread from the property manager"),
+        ]))
+
     /// Made-up servers for the drop tray: on this Mac, and another machine.
     static let localServer = URL(string: "http://localhost:4310")!
     static let remoteServer = URL(string: "https://nod.example.com")!
@@ -30,6 +42,14 @@ enum IslandSamples {
         """,
         bodyCut: false,
         question: "I drafted the November expense report. Send it to finance now?")
+
+    /// Asked by a scheduled run, with Nod's own words for declining.
+    static let scheduledPost = PendingApproval(
+        id: "demo-approval-5", messageID: "demo-message-5", title: "Post the weekly status to #team?", app: "Slack",
+        fields: [.init(label: "Channel", value: "#team"), .init(label: "As", value: "you")],
+        body: "Weekly status: the release candidate is green, docs are merged, and the FAQ is in review.",
+        bodyCut: false, question: "The weekly status is ready. Post it now?",
+        declineLabel: "Skip this week", work: NodWork(kind: .schedule, title: "Friday status update"))
 
     /// Many long fields and a long question on top of a long body: the decision row must stay reachable.
     static let tall = PendingApproval(
@@ -155,6 +175,16 @@ enum IslandSamples {
                                         .init(id: "q2", label: "Übernächste Woche"),
                                         .init(id: "q3", label: "Gar nicht, absagen"),
                                     ], multiple: false))
+    /// A question from a task, with its context above the text.
+    static let taskQuestion = NodAnswer(id: "demo-question-3", text: "Der Flug ist um **38 €** günstiger geworden. Soll ich umbuchen?",
+                                        at: Date(), question: NodQuestion(choices: [
+                                            .init(id: "t1", label: "Ja, umbuchen"),
+                                            .init(id: "t2", label: "Nein, weiter beobachten"),
+                                        ], multiple: false),
+                                        work: NodWork(kind: .task, title: "Flight watch: Berlin → Lisbon"))
+    /// An answer Nod shows as a rich card: the island has only nodch's short summary of it.
+    static let richCard = NodAnswer(id: "demo-answer-2", text: "Wetter morgen: 14 °C, leichter Regen am Nachmittag.",
+                                    at: Date(), work: NodWork(kind: .schedule, title: "Morning briefing"), hasRichCard: true)
     static let picks = NodAnswer(id: "demo-question-2", text: "Welche E-Mails soll ich archivieren?", at: Date(),
                                  question: NodQuestion(choices: [
                                      .init(id: "p1", label: "Newsletter"), .init(id: "p2", label: "Benachrichtigungen"),
@@ -190,6 +220,12 @@ final class DemoActions: NodActions {
         print("demo: answer(question: \(question.id), choices: \(choices.map(\.label)), text: \"\(text)\")")
         try await Task.sleep(for: .milliseconds(400))
         store?.state = IslandSamples.working(step: "Thinking about your answer", site: nil, title: nil, seconds: 0)
+    }
+
+    func dismiss(question: NodAnswer) async throws {
+        print("demo: dismiss(question: \(question.id))")
+        try await Task.sleep(for: .milliseconds(300))
+        store?.state = .rest
     }
 
     func upload(file: URL) async throws -> NodAttachment {
@@ -254,6 +290,8 @@ final class DemoScript {
             (4, IslandSamples.working(step: "Reading the latest invoices", site: "mail.google.com", seconds: 3)),
             (10, .needsYou(IslandSamples.email, more: 0)),
             (4, IslandSamples.working(step: "Filling in the expense form", site: "expenses.example.com", seconds: 21)),
+            (5, IslandSamples.workingRecent),
+            (10, .needsYou(IslandSamples.scheduledPost, more: 0)),
             (10, .needsYou(IslandSamples.longPost, more: 2)),
             (10, .needsYou(IslandSamples.cutNote, more: 1)),
             (5, IslandSamples.done),

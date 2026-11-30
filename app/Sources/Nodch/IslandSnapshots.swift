@@ -90,6 +90,12 @@ enum IslandSnapshots {
         Scene(name: "drop-tray-remote-over", state: .rest, open: true, drop: .over, tray: true, server: IslandSamples.remoteServer),
         Scene(name: "drop-tray-not-configured", state: IslandSamples.offline, open: true, drop: .near, tray: true, server: nil),
         Scene(name: "drop-tray-offline", state: IslandSamples.offline, open: true, drop: .over, tray: true),
+        Scene(name: "working-recent-open", state: IslandSamples.workingRecent, open: true),
+        Scene(name: "needs-you-work-decline", state: .needsYou(IslandSamples.scheduledPost, more: 0), open: true),
+        Scene(name: "asks-work-open", state: .asks(IslandSamples.taskQuestion), open: true, prompt: PromptDraft(),
+              answer: IslandSamples.taskQuestion),
+        Scene(name: "answer-rich-card-open", state: .done(summary: IslandSamples.richCard.text), open: true, prompt: PromptDraft(),
+              answer: IslandSamples.richCard),
         Scene(name: "needs-you-cut-guarded", state: .needsYou(IslandSamples.cutNote, more: 0), open: true, guarded: true),
     ].map { scene in
         var scene = scene
