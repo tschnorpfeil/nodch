@@ -180,21 +180,27 @@ final class IslandController {
         if presenter.isIdle, !model.isOpen, let placement = Self.placement(), placement != presenter.placement {
             presenter.place(placement, compact: Self.compact(model, placement))
         }
-        guard let placement = presenter.placement else { return }
-        let compact = Self.compact(model, placement)
-        Self.apply(compact, to: model, placement: placement)
-        presenter.setCompact(compact)
+        guard presenter.placement != nil else { return }
+        refreshElapsed()
         // The elapsed time grows a digit now and then: measure again every second while Nod works.
         if model.tone == .working {
             if ticker == nil {
                 ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.refresh() }
+                    MainActor.assumeIsolated { self?.refreshElapsed() }
                 }
             }
         } else {
             ticker?.invalidate()
             ticker = nil
         }
+    }
+
+    /// Re-measures the compact wing on the current display without querying `NSScreen.screens`.
+    private func refreshElapsed() {
+        guard let placement = presenter.placement else { return }
+        let compact = Self.compact(model, placement)
+        Self.apply(compact, to: model, placement: placement)
+        presenter.setCompact(compact)
     }
 
     /// The wing's two sides for the current state, or nil for rest.
@@ -336,10 +342,9 @@ final class IslandController {
 
     /// A file drag in another app: near the top of the island's display the closed island grows into a drop tray.
     private func followDrag(_ type: NSEvent.EventType) {
-        let board = NSPasteboard(name: .drag)
         switch type {
         case .leftMouseDown:
-            dragStart = board.changeCount
+            dragStart = NSPasteboard(name: .drag).changeCount
         case .leftMouseUp where model.dropZone != .none:
             // The drop reaches the island after this event: a zone that got nothing goes away once it would have.
             dragEnd?.cancel()
@@ -349,11 +354,13 @@ final class IslandController {
                 setDropZone(.none)
             }
         case .leftMouseDragged:
+            guard !model.isOpen || openCause == .dropTray, model.dropZone != .over else { return }
+            let board = NSPasteboard(name: .drag)
             guard board.changeCount != dragStart, DropReader.carriesFiles(board) else { return }
             if model.dropZone == .none, !model.isOpen, presenter.isIdle, let placement = Self.placement(), placement != presenter.placement {
                 presenter.place(placement, compact: Self.compact(model, placement))
             }
-            guard let placement = presenter.placement, model.dropZone != .over else { return }
+            guard let placement = presenter.placement else { return }
             let pointer = NSEvent.mouseLocation
             // The open tray reaches further down than the zone that opened it: it stays while the pointer is close to
             // it, so its edge does not fold it away under the pointer.
