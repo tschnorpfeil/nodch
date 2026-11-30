@@ -22,6 +22,14 @@ extension IslandChecks {
         check(P.stopName(.task(task), short: true) == "Stop" && P.stopName(.task(task)) == "Stop this task",
               "stop: a task stop says which")
 
+        // "Open Nod" goes to the tasks page for a task or a scheduled run, to the chat for the chat's own turn.
+        let scheduled = WorkActivity(title: "Morning brief", step: nil, site: nil, since: now, doing: .model, scheduleID: "s1")
+        check(P.openPage(.working(scheduled), prompt: false, answerShown: false) == .tasks
+              && P.openPage(.working(background), prompt: false, answerShown: false) == .tasks
+              && P.openPage(.working(chat), prompt: false, answerShown: false) == .chat,
+              "targets: a scheduled run or a task opens Nod's tasks page, the chat's turn the chat")
+        check(scheduled.stopScope == .thread && background.stopScope == .task(task), "targets: a schedule id alone does not change what Stop stops")
+
         // Return under question Q1 while the microphone finishes: the send still names Q1.
         var dictated = PromptDraft()
         _ = dictated.open(.hotkey)

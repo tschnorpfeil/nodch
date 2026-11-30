@@ -201,10 +201,23 @@ import Foundation
         catch let error as NodClientError { try await handleAnswerError(error, started) }
     }
 
-    /// A 409 means the approval or question is gone (Nod: `question_unavailable` for questions).
-    private func handleAnswerError(_ error: NodClientError, _ started: Int) async throws -> Never {
+    /// Dismisses the open question once. A 409 or 404 means it is already gone: state is fetched again, nothing repeats.
+    public func dismiss(question: NodAnswer) async throws {
+        let started = generation
+        do { try await client.dismiss(question: question); refreshAfterChange(started) }
+        catch let error as NodClientError { try await handleAnswerError(error, started, gone: [404]) }
+    }
+
+    /// A 409 means the approval or question is gone (Nod: `question_unavailable` for questions); `gone` adds statuses
+    /// that mean the same for one action.
+    private func handleAnswerError(_ error: NodClientError, _ started: Int, gone: Set<Int> = []) async throws -> Never {
         guard started == generation else { throw error }
-        if case .conflict = error {
+        let isGone: Bool = switch error {
+        case .conflict: true
+        case .http(let status, _): gone.contains(status)
+        default: false
+        }
+        if isGone {
             // Wait out any older snapshot, then fetch after the conflict. Never repeat the POST.
             if let fetchTask { _ = try? await fetchTask.value }
             if started == generation { try? await refresh() }

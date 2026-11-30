@@ -138,7 +138,7 @@ public enum IslandPresentation {
         case .offline: return "Nod isn’t connected"
         case .rest: return ""
         case .working(let activity):
-            let parts = [activity.step, activity.site].compactMap(nonEmpty)
+            let parts = [plainStep(activity), activity.site].compactMap(nonEmpty)
             if !parts.isEmpty { return parts.joined(separator: " · ") }
             if let title = nonEmpty(activity.title) { return title }
             switch activity.doing {
@@ -158,9 +158,14 @@ public enum IslandPresentation {
     /// the step, or what Nod is doing, never the title again. The site has its own row.
     public static func workingCard(_ activity: WorkActivity) -> (title: String, step: String?) {
         let doing = switch activity.doing { case .queued: "Queued…"; case .model: "Thinking…"; case .tool: "Working…" }
-        let step = nonEmpty(activity.step)
+        let step = plainStep(activity)
         guard let title = nonEmpty(activity.title) else { return (step ?? doing, nil) }
         return (title, step ?? doing)
+    }
+
+    /// Nod may write the step in Markdown; the wing and the card show it as plain text. Nil when nothing is left.
+    private static func plainStep(_ activity: WorkActivity) -> String? {
+        nonEmpty(activity.step.map(MarkdownPlain.line))
     }
 
     /// The answer the prompt shows above its field: an open question always, otherwise a recent answer.
@@ -355,7 +360,7 @@ public enum IslandPresentation {
     // MARK: Where "Open Nod" goes
 
     /// A page of Nod's own window that matches what the card shows. Nod has no links to one message, approval or task:
-    /// these are the pages that exist (Nod 915e4f1 and d350d43), nothing more specific is made up.
+    /// these are the pages that exist (Nod v0.10.5 (407cc05)), nothing more specific is made up.
     public enum NodPage: Equatable, Sendable {
         /// The main conversation: pending approvals and questions, results and follow-ups.
         case chat
@@ -372,7 +377,7 @@ public enum IslandPresentation {
         if case .needsYou = state { return .chat }
         if prompt, answerShown { return .chat }
         switch state {
-        case .working(let activity): return activity.taskID == nil ? .chat : .tasks
+        case .working(let activity): return activity.taskID == nil && activity.scheduleID == nil ? .chat : .tasks
         case .asks, .done: return .chat
         case .offline, .rest, .failed, .needsYou: return nil
         }

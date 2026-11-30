@@ -70,7 +70,7 @@ public final class NodClient: Sendable {
         let file = dropped.resolvingSymlinksInPath()
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-        // Nod 915e4f1: src/shared/files.ts and src/server/artifacts.ts.
+        // Nod v0.10.5 (407cc05): src/shared/files.ts and src/server/artifacts.ts.
         let limit = 90 * 1024 * 1024
         let sizeError = NodClientError.invalidInput("Choose a file between 1 byte and 90 MiB to upload.")
         let bytes: Data
@@ -119,9 +119,13 @@ public final class NodClient: Sendable {
     }
 
     /// Answers Nod's open question as Nod's web app does (src/web/components/answer-choices.tsx `answer()`): the picked
-    /// labels in question order, then the person's trimmed words on the next line. Nod 915e4f1 src/server/thread.ts
-    /// checks that text against `choiceAnswerText`, and allows one pick without own words unless the question is multiple.
-    public func answer(question: NodAnswer, choices: [NodQuestion.Choice], text: String) async throws -> NodSubmission {
+    /// labels in question order, then the person's trimmed words on the next line. Nod v0.10.5 (407cc05)
+    /// src/server/thread.ts checks that text against `choiceAnswerText`, and allows one pick without own words unless the
+    /// question is multiple. Picks without own words on an open card interaction go to
+    /// `POST /api/interactions/:id/select` instead (src/server/app.ts), which writes the same answer on Nod's side.
+    /// Returns nil when Nod already had that selection and sent nothing new.
+    @discardableResult
+    public func answer(question: NodAnswer, choices: [NodQuestion.Choice], text: String) async throws -> NodSubmission? {
         guard let open = question.question else {
             throw NodClientError.invalidInput("This message no longer waits for an answer.")
         }
@@ -137,13 +141,45 @@ public final class NodClient: Sendable {
         }
         let value = [chosen.isEmpty ? "" : Self.choiceAnswerText(chosen), written].filter { !$0.isEmpty }.joined(separator: "\n")
         let ids = chosen.map(\.id)
+        if !chosen.isEmpty, written.isEmpty, let interaction = open.interactionID.flatMap(UUID.init(uuidString:)) {
+            var request = try configuration.request(path: "/api/interactions/\(interaction.uuidString.lowercased())/select",
+                                                    method: "POST")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(["optionIds": ids])
+            let data = try await perform(request)
+            // `alreadySelected: true` comes without `submitted`: the pick stands, nothing new went out.
+            struct Selected: Decodable { let submitted: NodSubmission? }
+            do { return try JSONDecoder().decode(Selected.self, from: data).submitted }
+            catch { throw NodClientError.invalidResponse }
+        }
         let selection = chosen.isEmpty ? MessageInput.QuestionAnswer(custom: true)
             : MessageInput.QuestionAnswer(choiceIds: ids, custom: written.isEmpty ? nil : true)
         return try await submit(MessageInput(text: value, clientMessageId: UUID().uuidString.lowercased(),
                                              replyToMessageId: question.id, questionAnswer: selection))
     }
 
-    /// Nod 915e4f1 src/shared/answer-choices.ts `choiceAnswerText`.
+    /// Dismisses Nod's open question without an answer: one POST, never retried. An open card interaction is dismissed
+    /// as such (`/api/interactions/:id/dismiss`), otherwise the message (`/api/messages/:id/dismiss`). An id that is not
+    /// a UUID is refused here and nothing is sent.
+    public func dismiss(question: NodAnswer) async throws {
+        guard let open = question.question else {
+            throw NodClientError.invalidInput("This message no longer waits for an answer.")
+        }
+        let path: String
+        if let interaction = open.interactionID {
+            guard let id = UUID(uuidString: interaction) else { throw NodClientError.invalidInput("This question can’t be dismissed from nodch.") }
+            path = "/api/interactions/\(id.uuidString.lowercased())/dismiss"
+        } else {
+            guard let id = UUID(uuidString: question.id) else { throw NodClientError.invalidInput("This question can’t be dismissed from nodch.") }
+            path = "/api/messages/\(id.uuidString.lowercased())/dismiss"
+        }
+        var request = try configuration.request(path: path, method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        _ = try await perform(request)
+    }
+
+    /// Nod v0.10.5 (407cc05) src/shared/answer-choices.ts `choiceAnswerText`.
     static func choiceAnswerText(_ choices: [NodQuestion.Choice]) -> String {
         choices.map { choice in
             let label = choice.label.trimmingCharacters(in: .whitespacesAndNewlines)

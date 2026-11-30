@@ -15,22 +15,44 @@ public struct WorkActivity: Equatable, Sendable {
     /// Nod's `taskId` for this activity: a task Nod can stop on its own. Nil for the chat's own turn (`StopScope.thread`).
     /// Kept as Nod sent it: an id that is not a UUID makes the task stop fail, it never widens to the thread.
     public var taskID: String?
+    /// Nod's `scheduleId`: the activity is a scheduled run, shown on Nod's tasks page.
+    public var scheduleID: String?
+    /// One step Nod finished in this activity (`Activity.recent`), oldest first.
+    public struct RecentStep: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var summary: String
+        public var site: String?
 
-    public init(title: String?, step: String?, site: String?, since: Date, doing: Doing, taskID: String? = nil) {
+        public init(id: String, summary: String, site: String? = nil) { self.id = id; self.summary = summary; self.site = site }
+    }
+    /// Up to the last four steps Nod finished, each with a summary.
+    public var recent: [RecentStep]
+
+    public init(title: String?, step: String?, site: String?, since: Date, doing: Doing, taskID: String? = nil,
+                scheduleID: String? = nil, recent: [RecentStep] = []) {
         self.title = title; self.step = step; self.site = site; self.since = since; self.doing = doing
-        self.taskID = taskID
+        self.taskID = taskID; self.scheduleID = scheduleID; self.recent = recent
     }
 
     /// What Stop stops for this activity: the task on show, or all of the thread's work when it has no task.
     public var stopScope: StopScope { taskID.map(StopScope.task) ?? .thread }
 }
 
-/// What a Stop click asks Nod to end. Nod 915e4f1: `POST /api/tasks/:id/stop` (src/server/tasks.ts) ends one task;
+/// What a Stop click asks Nod to end. Nod v0.10.5 (407cc05): `POST /api/tasks/:id/stop` (src/server/tasks.ts) ends one task;
 /// `POST /api/thread/stop` (src/server/app.ts) ends everything the thread runs. A failed task stop never becomes a
 /// thread stop.
 public enum StopScope: Equatable, Sendable {
     case task(String)
     case thread
+}
+
+/// The task or scheduled run a message belongs to, mapped from Nod's `Message.work`.
+public struct NodWork: Equatable, Sendable {
+    public enum Kind: String, Sendable { case task, schedule }
+    public var kind: Kind
+    public var title: String
+
+    public init(kind: Kind, title: String) { self.kind = kind; self.title = title }
 }
 
 /// A pending approval, mapped from Nod's `MessageApproval` with `state == "pending"`.
@@ -41,8 +63,13 @@ public struct PendingApproval: Equatable, Sendable, Identifiable {
     /// The message that carries the approval; Nod expects it as `replyToMessageId`.
     public var messageID: String
     public var title: String
-    /// The question Nod asks in the message that carries the approval, e.g. "Pause proactive notifications? …".
+    /// The question Nod asks in the message that carries the approval, e.g. "Pause proactive notifications? …". With
+    /// fields, Nod's shorter `cardQuestion` when it sent one.
     public var question: String?
+    /// Nod's own words for declining (`MessageApproval.decline`); nil means the usual "Decline".
+    public var declineLabel: String?
+    /// The task or scheduled run that asks for the approval.
+    public var work: NodWork?
     public var app: String
     public var fields: [Field]
     public var body: String?
@@ -53,9 +80,10 @@ public struct PendingApproval: Equatable, Sendable, Identifiable {
     public var approvableHere: Bool { !bodyCut }
 
     public init(id: String, messageID: String, title: String, app: String, fields: [Field], body: String?, bodyCut: Bool,
-                question: String? = nil) {
+                question: String? = nil, declineLabel: String? = nil, work: NodWork? = nil) {
         self.id = id; self.messageID = messageID; self.title = title; self.question = question; self.app = app
         self.fields = fields; self.body = body; self.bodyCut = bodyCut
+        self.declineLabel = declineLabel; self.work = work
     }
 }
 
@@ -85,22 +113,34 @@ public struct NodQuestion: Equatable, Sendable {
     public var choices: [Choice]
     /// The person may pick several choices; otherwise exactly one, or only their own words.
     public var multiple: Bool
+    /// Nod's open card interaction for this question (`Message.interaction` with status "open"). Picks without own
+    /// words then go to `POST /api/interactions/:id/select`; nil on older Nod servers.
+    public var interactionID: String?
 
-    public init(choices: [Choice], multiple: Bool) { self.choices = choices; self.multiple = multiple }
+    public init(choices: [Choice], multiple: Bool, interactionID: String? = nil) {
+        self.choices = choices; self.multiple = multiple; self.interactionID = interactionID
+    }
 }
 
 /// Nod's latest answer in the conversation: the newest assistant message with text and without an approval.
 public struct NodAnswer: Equatable, Sendable, Identifiable {
     /// The message id; Nod expects it as `replyToMessageId` when the person answers the question.
     public var id: String
-    /// Full text, Markdown as Nod wrote it.
+    /// Full text, Markdown as Nod wrote it. For a card without text, a short summary of the card nodch wrote.
     public var text: String
     public var at: Date
-    /// Set only while Nod waits for the person to pick (answerChoicesPending, or listed in pendingAnswerChoiceMessageIds).
+    /// Set only while Nod waits for the person to pick (answerChoicesPending, or listed in pendingAnswerChoiceMessageIds)
+    /// and no card interaction on the message has closed.
     public var question: NodQuestion?
+    /// The task or scheduled run the answer belongs to.
+    public var work: NodWork?
+    /// Nod shows this answer with a rich card (`Message.presentation`); only Nod's window shows all of it.
+    public var hasRichCard: Bool
 
-    public init(id: String, text: String, at: Date, question: NodQuestion? = nil) {
-        self.id = id; self.text = text; self.at = at; self.question = question
+    public init(id: String, text: String, at: Date, question: NodQuestion? = nil, work: NodWork? = nil,
+                hasRichCard: Bool = false) {
+        self.id = id; self.text = text; self.at = at; self.question = question; self.work = work
+        self.hasRichCard = hasRichCard
     }
 }
 
@@ -129,12 +169,19 @@ public enum IslandState: Equatable, Sendable {
     func answer(approval: PendingApproval, approved: Bool) async throws
     /// Answers Nod's open question with the picked `choices` and/or the person's own `text`. One action per click, never repeated.
     func answer(question: NodAnswer, choices: [NodQuestion.Choice], text: String) async throws
+    /// Dismisses Nod's open question without answering it, once. Never repeated.
+    func dismiss(question: NodAnswer) async throws
     /// Stops the work `scope` names, once. A task stop that fails is reported, never repeated as a thread stop.
     func stop(_ scope: StopScope) async throws
     /// Opens Nod. `nil` is a plain "Open Nod": the app or the browser, as chosen in Settings. A path is "Open Nod" for
     /// what the card shows (e.g. "/" or "/tasks"): the browser, at the exact server nodch uses, whatever the Nod app
     /// has set. Never carries the token or key, and never does anything in Nod.
     func openNod(path: String?)
+}
+
+public extension NodActions {
+    /// Actions that cannot dismiss a question (demo data) do nothing.
+    func dismiss(question: NodAnswer) async throws {}
 }
 
 @MainActor @Observable public final class IslandStore {

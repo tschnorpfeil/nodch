@@ -2,7 +2,7 @@ import Foundation
 import NodchCore
 
 extension ClientChecks {
-    /// Stop reaches Nod once, on the route its scope names: `POST /api/tasks/:id/stop` for a task (Nod 915e4f1
+    /// Stop reaches Nod once, on the route its scope names: `POST /api/tasks/:id/stop` for a task (Nod v0.10.5 (407cc05)
     /// src/server/tasks.ts), `POST /api/thread/stop` for all work (src/server/app.ts). A failed task stop is never
     /// repeated or widened.
     static func stopChecks() async throws {
@@ -14,6 +14,11 @@ extension ClientChecks {
         if case .working(let work) = mapper.map(try .decode(Data(tasked.utf8))) {
             check(work.taskID == task && work.stopScope == .task(task), "stop: the mapper keeps the displayed activity's taskId")
         } else { check(false, "stop: the mapper keeps the displayed activity's taskId") }
+        let scheduled = tasked.replacingOccurrences(of: "\"taskId\":", with: "\"scheduleId\":\"00000000-0000-4000-8000-0000000000e2\",\"taskId\":")
+        if case .working(let work) = mapper.map(try .decode(Data(scheduled.utf8))) {
+            check(work.taskID == task && work.scheduleID?.hasSuffix("e2") == true && work.stopScope == .task(task),
+                  "stop: a scheduled run keeps its schedule id; Stop still names the task")
+        } else { check(false, "stop: a scheduled run keeps its schedule id") }
         if case .working(let work) = mapper.map(try .decode(fixture(status: "running"))) {
             check(work.stopScope == .thread, "stop: a running turn without activity stops all work")
         } else { check(false, "stop: a running turn without activity stops all work") }

@@ -73,6 +73,13 @@ extension IslandChecks {
         check(stepOnly.title == "Reading invoices" && stepOnly.step == nil, "presentation: without a title the step is the title")
         let titled = P.workingCard(WorkActivity(title: "Expense report", step: nil, site: nil, since: since, doing: .model))
         check(titled.title == "Expense report" && titled.step == "Thinking…", "presentation: a titled card never repeats its title")
+        // Nod v0.10.5 may write the step in Markdown; the wing and the card show it plain.
+        let marked = WorkActivity(title: nil, step: "Reading **invoices** in `inbox`", site: "mail.google.com", since: since, doing: .tool)
+        check(P.line(.working(marked)) == "Reading invoices in inbox · mail.google.com" && P.workingCard(marked).title == "Reading invoices in inbox",
+              "presentation: a Markdown step reads as plain text in the wing and the card")
+        let markOnly = WorkActivity(title: "Expense report", step: " --- ", site: nil, since: since, doing: .model)
+        check(P.line(.working(markOnly)) == "Expense report" && P.workingCard(markOnly).step == "Thinking…",
+              "presentation: a step that is only Markdown marks is skipped")
         check(P.line(.needsYou(approval("c", title: ""), more: 0)) == "Nod needs you", "presentation: an untitled approval still reads")
         check(P.line(.done(summary: nil)) == "Done" && P.line(.failed(message: "Boom")) == "Boom", "presentation: done and failed lines")
 

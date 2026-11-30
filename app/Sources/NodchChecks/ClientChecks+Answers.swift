@@ -5,11 +5,16 @@ extension ClientChecks {
     nonisolated static let questionID = "00000000-0000-4000-8000-000000000012"
     nonisolated static let soonID = "00000000-0000-4000-8000-0000000000c1"
     nonisolated static let laterID = "00000000-0000-4000-8000-0000000000c2"
+    /// Upper case on purpose: nodch sends it lower case, as Nod's routes expect.
+    nonisolated static let interactionID = "00000000-0000-4000-8000-0000000000F1"
 
-    // Matches Message and AppState in src/shared/contracts.ts at Nod 915e4f1. A turn waiting on a question has status
-    // "waiting" (src/server/answer-choices.ts `pendingAnswerChoicesSql`).
-    nonisolated static func answerFixture(pending: Bool? = true, listed: Bool = false, running: Bool = true) -> Data {
-        let flag = pending.map { ",\"answerChoicesPending\":\($0)" } ?? ""
+    // Matches Message and AppState in src/shared/contracts.ts at Nod v0.10.5 (407cc05). A turn waiting on a question has
+    // status "waiting" (src/server/answer-choices.ts `pendingAnswerChoicesSql`). `interaction`: the status of the
+    // question's card interaction, nil for an older Nod without one.
+    nonisolated static func answerFixture(pending: Bool? = true, listed: Bool = false, running: Bool = true,
+                                          interaction: String? = nil, interactionID: String = interactionID) -> Data {
+        let flag = (pending.map { ",\"answerChoicesPending\":\($0)" } ?? "")
+            + (interaction.map { ",\"interaction\":{\"id\":\"\(interactionID)\",\"status\":\"\($0)\",\"selectedOptionIds\":[]}" } ?? "")
         let message = { (id: String, turn: String, at: String, text: String, extra: String) in
             "{\"id\":\"00000000-0000-4000-8000-0000000000\(id)\",\"role\":\"assistant\",\"text\":\"\(text)\",\"turnId\":\"00000000-0000-4000-8000-0000000000\(turn)\",\"createdAt\":\"2026-11-13T08:\(at):00.000Z\",\"attachments\":[]\(extra)}"
         }
@@ -58,7 +63,50 @@ extension ClientChecks {
             var done = NodStateMapper()
             _ = done.map(try .decode(fixture(status: "running")))
             check(done.map(try .decode(fixture())) == .done(summary: "Finished"), "done summary stays the full last text of the turn")
+
+            // Card interactions (Nod v0.10.5): only an open one keeps the question open and names its id.
+            let open = mapper.answer(try .decode(answerFixture(interaction: "open")))
+            check(open?.question?.interactionID == interactionID && open?.question?.choices.count == 2,
+                  "interaction: an open card interaction keeps the question and names its id")
+            check(mapper.answer(state)?.question?.interactionID == nil, "interaction: without one (older Nod) the question has no interaction id")
+            for status in ["selected", "fulfilled", "superseded", "expired", "cancelled"] {
+                let closed = mapper.answer(try .decode(answerFixture(pending: true, listed: true, interaction: status)))
+                check(closed?.id == questionID && closed?.question == nil,
+                      "interaction: a \(status) interaction closes the question despite answerChoicesPending and the pending list")
+            }
+            presentationMappingChecks()
         } catch { check(false, "answer fixtures decode: \(error)") }
+    }
+
+    /// A card Nod sends without text (`Message.presentation`): nodch summarizes title, caption and verdict.
+    static func presentationMappingChecks() {
+        func cardState(_ presentation: String, text: String = "", turn: String = "succeeded") -> String {
+            let id = "00000000-0000-4000-8000-0000000000"
+            return """
+            {"threadId":"\(id)01","messages":[{"id":"\(id)20","role":"assistant","text":"Earlier","turnId":"\(id)a0","createdAt":"2026-11-13T07:00:00.000Z"},{"id":"\(id)21","role":"assistant","text":"\(text)","turnId":"\(id)a1","createdAt":"2026-11-13T08:00:00.000Z","presentation":\(presentation),"work":{"kind":"task","id":"\(id)e1","title":"Flight watch"}}],"turns":[{"id":"\(id)a1","status":"\(turn)","source":"user","createdAt":"2026-11-13T08:00:00.000Z","finishedAt":null,"error":null}],"activity":[]}
+            """
+        }
+        do {
+            let mapper = NodStateMapper()
+            let compare = #"{"type":"compare","title":" Which laptop? ","columns":[{"label":"A"}],"rows":[],"verdict":"Take the Air.","note":"Prices from today."}"#
+            let card = mapper.answer(try .decode(Data(cardState(compare).utf8)))
+            check(card?.id.hasSuffix("21") == true && card?.hasRichCard == true && card?.work == NodWork(kind: .task, title: "Flight watch")
+                  && card?.text == "**Which laptop?**\n\nTake the Air.\n\nPrices from today.\n\n*Open in Nod for the full card.*",
+                  "presentation: a card without text becomes a short Markdown summary that points to Nod")
+            let caption = mapper.answer(try .decode(Data(cardState(#"{"type":"facts","title":{"odd":1},"caption":"Three facts"}"#).utf8)))
+            check(caption?.text == "Three facts\n\n*Open in Nod for the full card.*", "presentation: a caption alone is enough; a title of another shape is ignored")
+            let empty = mapper.answer(try .decode(Data(cardState(#"{"type":"items","title":"  ","items":[]}"#).utf8)))
+            check(empty?.text == "Earlier" && empty?.hasRichCard == false, "presentation: a card without usable text is skipped as blank")
+            let odd = mapper.answer(try .decode(Data(cardState(#"["not","a","card"]"#).utf8)))
+            check(odd?.text == "Earlier", "presentation: a presentation of another shape still decodes and is skipped")
+            let texted = mapper.answer(try .decode(Data(cardState(#"{"type":"draft","title":"Reply"}"#, text: "Here is the draft.").utf8)))
+            check(texted?.text == "Here is the draft." && texted?.hasRichCard == true, "presentation: Nod's own text wins over the summary")
+            var done = NodStateMapper()
+            _ = done.map(try .decode(Data(cardState(compare, turn: "running").utf8)))
+            if case .done(let summary, _) = done.map(try .decode(Data(cardState(compare).utf8))) {
+                check(summary?.hasPrefix("**Which laptop?**") == true, "presentation: done names the card's summary")
+            } else { check(false, "presentation: done names the card's summary") }
+        } catch { check(false, "presentation fixtures decode: \(error)") }
     }
 
     static func answerChecks() async throws {
@@ -79,7 +127,7 @@ extension ClientChecks {
         check(answer.id == questionID, "session publishes the answer on refresh")
         let soon = question.choices[0], later = question.choices[1]
 
-        // Nod 915e4f1 src/server/thread.ts: only picks → text == choiceAnswerText(picks); picks + custom →
+        // Nod v0.10.5 (407cc05) src/server/thread.ts: only picks → text == choiceAnswerText(picks); picks + custom →
         // writtenAnswer(picks, text) is nonempty; custom only → nonempty text. All need replyToMessageId.
         let cases: [(String, [NodQuestion.Choice], String, String, [String]?, Bool?)] = [
             ("only picks", [later, soon], "", "Tomorrow: Friday morning\nLater", [soonID, laterID], nil),
@@ -130,5 +178,103 @@ extension ClientChecks {
                   && requests.filter { $0.url?.path == "/api/state" }.count == 1 && session.store.answer?.question == nil,
                   "409 question_unavailable throws conflict, refreshes state and never repeats the answer")
         }
+        try await interactionChecks(session: session, client: client, base: answer)
+        try await dismissChecks(session: session, client: client, base: answer)
+    }
+
+    /// Picks without own words on an open card interaction go to `POST /api/interactions/:id/select` (Nod v0.10.5
+    /// src/server/app.ts), once; everything else still answers with `POST /api/messages`.
+    static func interactionChecks(session: NodSession, client: NodClient, base: NodAnswer) async throws {
+        guard let choices = base.question?.choices else { check(false, "interaction: base question"); return }
+        let soon = choices[0], later = choices[1]
+        func asked(_ interaction: String?) -> NodAnswer {
+            var answer = base; answer.question?.interactionID = interaction; return answer
+        }
+        let state = answerFixture(interaction: "open")
+        let submitted = #"{"interactionId":"00000000-0000-4000-8000-0000000000f1","status":"selected","selectedOptionIds":["x"],"alreadySelected":false,"submitted":{"threadId":"thread","turnId":"turn","messageId":"message"}}"#
+        let path = "/api/interactions/\(interactionID.lowercased())/select"
+        let posts = { ClientStub.requests.filter { $0.httpMethod == "POST" } }
+
+        ClientStub.configure { request in .init(body: request.httpMethod == "POST" ? Data(submitted.utf8) : state) }
+        let sent = try await client.answer(question: asked(interactionID), choices: [later, soon], text: "")
+        let body = posts().first.map { try? JSONSerialization.jsonObject(with: requestBody($0)) as? [String: Any] } ?? nil
+        check(posts().count == 1 && posts()[0].url?.path == path && body?.count == 1 && body?["optionIds"] as? [String] == [soonID, laterID]
+              && sent?.messageId == "message",
+              "interaction: picks without words post once to the interaction's select route, in question order")
+
+        ClientStub.configure { request in
+            .init(body: request.httpMethod == "POST" ? Data(#"{"interactionId":"x","status":"selected","selectedOptionIds":["x"],"alreadySelected":true}"#.utf8) : state)
+        }
+        let again = try await client.answer(question: asked(interactionID), choices: [soon], text: "")
+        check(again == nil && posts().count == 1, "interaction: alreadySelected without submitted succeeds with nothing new sent")
+
+        ClientStub.configure { request in .init(body: request.httpMethod == "POST" ? Data(submitted.utf8) : state) }
+        try await session.answer(question: asked(interactionID), choices: [soon], text: "")
+        check(posts().map { $0.url?.path } == [path], "interaction: the session selects through the interaction once")
+        try await eventually { ClientStub.requests.contains { $0.url?.path == "/api/state" } }
+
+        let message = Data("{\"threadId\":\"thread\",\"turnId\":\"turn\",\"messageId\":\"message\"}".utf8)
+        for (name, target, picks, text) in [("picks with own words", asked(interactionID), [soon], "at 9"),
+                                            ("own words only", asked(interactionID), [], "at 9"),
+                                            ("an interaction id that is not a UUID", asked("not-a-uuid"), [soon], "")]
+            as [(String, NodAnswer, [NodQuestion.Choice], String)] {
+            ClientStub.configure { request in .init(body: request.httpMethod == "POST" ? message : state) }
+            _ = try await client.answer(question: target, choices: picks, text: text)
+            check(posts().map { $0.url?.path } == ["/api/messages"], "interaction: \(name) answers with /api/messages")
+        }
+
+        for (status, code) in [(409, "interaction_closed"), (409, "interaction_expired")] {
+            ClientStub.configure { request in
+                request.httpMethod == "POST"
+                    ? .init(status: status, body: Data("{\"error\":\"This card is no longer open for selection.\",\"code\":\"\(code)\"}".utf8))
+                    : .init(body: answerFixture(interaction: "expired"))
+            }
+            do { try await session.answer(question: asked(interactionID), choices: [soon], text: ""); check(false, "interaction: \(code) throws") }
+            catch NodClientError.conflict {
+                check(posts().count == 1 && ClientStub.requests.filter { $0.url?.path == "/api/state" }.count == 1
+                      && session.store.answer?.question == nil,
+                      "interaction: \(code) throws conflict, refreshes state and never repeats the selection")
+            }
+        }
+    }
+
+    /// Dismiss posts `{}` once: to the open interaction, else to the message. Ids that are not UUIDs send nothing; a
+    /// 409 or 404 refreshes state and is not retried.
+    static func dismissChecks(session: NodSession, client: NodClient, base: NodAnswer) async throws {
+        func asked(_ interaction: String?, id: String = questionID) -> NodAnswer {
+            var answer = base; answer.id = id; answer.question?.interactionID = interaction; return answer
+        }
+        let posts = { ClientStub.requests.filter { $0.httpMethod == "POST" } }
+        let ok = Data("{\"ok\":true}".utf8), state = answerFixture(pending: false)
+        for (name, target, path) in [("an open interaction", asked(interactionID), "/api/interactions/\(interactionID.lowercased())/dismiss"),
+                                     ("a question without interaction", asked(nil, id: questionID.uppercased()), "/api/messages/\(questionID)/dismiss")] {
+            ClientStub.configure { request in .init(body: request.httpMethod == "POST" ? ok : state) }
+            try await session.dismiss(question: target)
+            let body = posts().first.map { String(decoding: requestBody($0), as: UTF8.self) }
+            check(posts().map { $0.url?.path } == [path] && body == "{}", "dismiss: \(name) posts {} once to \(path)")
+            try await eventually { ClientStub.requests.contains { $0.url?.path == "/api/state" } }
+        }
+        for (name, target) in [("an interaction id that is not a UUID", asked("../thread")),
+                               ("a message id that is not a UUID", asked(nil, id: "message-1")),
+                               ("a message without an open question", NodAnswer(id: questionID, text: "Done", at: base.at))] {
+            ClientStub.configure { _ in .init(body: ok) }
+            do { try await session.dismiss(question: target); check(false, "dismiss: \(name) is refused") }
+            catch NodClientError.invalidInput { check(posts().isEmpty, "dismiss: \(name) is refused and sends nothing") }
+        }
+        for status in [409, 404] {
+            ClientStub.configure { request in
+                request.httpMethod == "POST" ? .init(status: status, body: Data("{\"error\":\"Gone.\"}".utf8)) : .init(body: state)
+            }
+            do { try await session.dismiss(question: asked(interactionID)); check(false, "dismiss: HTTP \(status) throws") }
+            catch let error as NodClientError {
+                let requests = ClientStub.requests
+                check(error == (status == 409 ? .conflict("Gone.") : .http(404, "Gone.")) && posts().count == 1
+                      && requests.filter { $0.url?.path == "/api/state" }.count == 1 && session.store.answer?.question == nil,
+                      "dismiss: HTTP \(status) refreshes state, throws and is never retried")
+            }
+        }
+        ClientStub.configure { request in .init(status: 500, body: Data("{\"error\":\"Boom\"}".utf8)) }
+        do { try await session.dismiss(question: asked(interactionID)); check(false, "dismiss: HTTP 500 throws") }
+        catch { check(posts().count == 1 && !ClientStub.requests.contains { $0.url?.path == "/api/state" }, "dismiss: HTTP 500 throws without retry or refresh") }
     }
 }
