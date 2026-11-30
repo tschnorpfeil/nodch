@@ -475,7 +475,7 @@ struct IslandAnswer: View {
                 } else {
                     HStack {
                         Spacer(minLength: 0)
-                        dismissButton.opacity(model.answerGuarded ? 0.55 : 1)
+                        dismissButton
                     }
                 }
             }
