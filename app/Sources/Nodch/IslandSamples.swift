@@ -21,6 +21,29 @@ enum IslandSamples {
             .init(id: "r5", summary: "Summarised the thread from the property manager"),
         ]))
 
+    /// Other work Nod runs at the same time: a task, a scheduled run and a background trigger.
+    static let parallelOthers: [WorkActivity.ParallelWork] = [
+        .init(id: "p1", kind: .task, title: "Watch flight prices to Lisbon", step: "Checking **TAP** fares", site: nil,
+              since: Date().addingTimeInterval(-310), doing: .tool),
+        .init(id: "p2", kind: .schedule, title: "Morning inbox triage", step: nil, site: "mail.google.com",
+              since: Date().addingTimeInterval(-75), doing: .model),
+        .init(id: "p3", kind: .trigger, title: nil, step: "Filing the new invoice from Stadtwerke", site: "drive.google.com",
+              since: Date().addingTimeInterval(-12), doing: .tool),
+    ]
+    /// The person's own turn with three other pieces of work beside it.
+    static let workingParallel = IslandState.working(WorkActivity(
+        title: "Prepare the November expense report", step: "Reading the latest invoices", site: "mail.google.com",
+        since: Date().addingTimeInterval(-42), doing: .tool, alsoRunning: parallelOthers))
+    /// A scheduled run on show, with a task beside it.
+    static let workingCron = IslandState.working(WorkActivity(
+        title: "Morning inbox triage", step: "Archiving newsletters", site: "mail.google.com",
+        since: Date().addingTimeInterval(-75), doing: .tool, taskID: taskID, scheduleID: "demo-schedule-1",
+        alsoRunning: [parallelOthers[0]]))
+    /// A background trigger on show, alone.
+    static let workingTrigger = IslandState.working(WorkActivity(
+        title: "New invoice arrived", step: "Filing the invoice from Stadtwerke", site: "drive.google.com",
+        since: Date().addingTimeInterval(-12), doing: .tool, kind: .trigger))
+
     /// Made-up servers for the drop tray: on this Mac, and another machine.
     static let localServer = URL(string: "http://localhost:4310")!
     static let remoteServer = URL(string: "https://nod.example.com")!

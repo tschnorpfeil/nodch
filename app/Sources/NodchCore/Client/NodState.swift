@@ -148,7 +148,9 @@ public struct NodStateMapper: Sendable {
         }
         if let first = approvals.first { doneUntil = nil; planningSince = nil; return .needsYou(first, more: approvals.count - 1) }
         // Nod sorts activity by start; the person's own turn wins over older background work.
-        if let activity = state.activity?.first(where: { $0.background != true }) ?? state.activity?.first {
+        if let activities = state.activity, !activities.isEmpty {
+            let primary = activities.firstIndex(where: { $0.background != true }) ?? 0
+            let activity = activities[primary]
             doneUntil = nil; planningSince = nil
             let recent = (activity.recent ?? []).compactMap { step -> WorkActivity.RecentStep? in
                 guard let summary = Self.trimmed(step.summary) else { return nil }
@@ -158,7 +160,8 @@ public struct NodStateMapper: Sendable {
                                          since: Self.date(activity.since) ?? now,
                                          doing: WorkActivity.Doing(rawValue: activity.doing) ?? .model,
                                          taskID: activity.taskId, scheduleID: activity.scheduleId,
-                                         recent: Array(recent.suffix(4))))
+                                         recent: Array(recent.suffix(4)), kind: Self.kind(activity),
+                                         alsoRunning: Self.alsoRunning(activities, except: primary, now: now)))
         }
         let latest = state.turns.max { $0.createdAt < $1.createdAt }
         let planningStep = Self.trimmed(state.planningStep)
@@ -239,6 +242,27 @@ public struct NodStateMapper: Sendable {
         guard title != nil || caption != nil || verdict != nil else { return nil }
         let lines = [title.map { "**\($0)**" }, caption, verdict, trimmed(card.note), "*Open in Nod for the full card.*"]
         return lines.compactMap { $0 }.joined(separator: "\n\n")
+    }
+
+    /// What started an activity: a schedule id wins, then Nod's background flag (an event trigger), then a task id.
+    static func kind(_ activity: NodState.Activity) -> WorkActivity.Kind {
+        if activity.scheduleId != nil { return .schedule }
+        if activity.background == true { return .trigger }
+        return activity.taskId != nil ? .task : .chat
+    }
+
+    /// Every activity but the one on show, in Nod's order. Nod keeps one activity per session, so turn ids are unique;
+    /// a repeated one still gets a distinct id so lists never collide.
+    static func alsoRunning(_ activities: [NodState.Activity], except primary: Int, now: Date) -> [WorkActivity.ParallelWork] {
+        var seen = Set<String>()
+        return activities.enumerated().compactMap { index, entry -> WorkActivity.ParallelWork? in
+            guard index != primary else { return nil }
+            var id = entry.turnId
+            if seen.contains(id) { id += "#\(index)" }
+            seen.insert(id)
+            return .init(id: id, kind: kind(entry), title: entry.title, step: entry.step ?? entry.tool, site: entry.site,
+                         since: date(entry.since) ?? now, doing: WorkActivity.Doing(rawValue: entry.doing) ?? .model)
+        }
     }
 
     private static func work(_ work: NodState.Message.Work?) -> NodWork? {

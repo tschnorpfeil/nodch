@@ -99,7 +99,61 @@ import NodchCore
             _ = fresh.map(running)
             check(fresh.map(try .decode(fixture(thread: "another-thread"))) == .rest, "thread change does not announce old completion")
             v0105MappingChecks(now: now)
+            parallelMappingChecks(now: now)
         } catch { check(false, "JSON fixtures decode: \(error)") }
+    }
+
+    /// Nod v0.10.5's `activity[]` lists every running piece of work: the one on show and what else runs beside it.
+    static func parallelMappingChecks(now: Date) {
+        do {
+            let base = (try JSONSerialization.jsonObject(with: fixture(status: "running", activity: true)) as! [String: Any])
+            let item = (base["activity"] as! [[String: Any]])[0]
+            func entry(_ turn: String, title: String?, task: String? = nil, schedule: String? = nil, background: Bool? = nil,
+                       step: String? = nil, tool: String? = nil, doing: String = "model") -> [String: Any] {
+                var copy = item
+                copy["turnId"] = turn; copy["title"] = title ?? NSNull(); copy["taskId"] = task ?? NSNull()
+                copy["step"] = step ?? NSNull(); copy["tool"] = tool ?? NSNull(); copy["site"] = NSNull(); copy["doing"] = doing
+                if let schedule { copy["scheduleId"] = schedule }
+                if let background { copy["background"] = background }
+                return copy
+            }
+            func map(_ entries: [[String: Any]]) throws -> WorkActivity? {
+                var json = base; json["activity"] = entries
+                var mapper = NodStateMapper()
+                if case .working(let work) = mapper.map(try .decode(JSONSerialization.data(withJSONObject: json)), now: now) { return work }
+                return nil
+            }
+            let cron = entry("t-cron", title: "Morning brief", schedule: "s1", background: true, step: "Reading **mail**")
+            let trigger = entry("t-trig", title: "New invoice", background: true, tool: "Running a command", doing: "tool")
+            let task = entry("t-task", title: "Watch prices", task: "00000000-0000-4000-8000-00000000d0c1")
+            let chat = entry("t-chat", title: nil, doing: "queued")
+
+            // Kinds: a schedule id wins over the background flag; background alone is a trigger; a task id a task.
+            check(try map([chat])?.kind == .chat && map([task])?.kind == .task && map([cron])?.kind == .schedule
+                  && map([trigger])?.kind == .trigger, "parallel: each activity maps to chat, task, schedule or trigger")
+            check(try map([chat])?.alsoRunning == [], "parallel: a single activity runs alone")
+
+            // The person's own turn is on show; the rest keep Nod's order.
+            guard let mixed = try map([cron, trigger, chat, task]) else { check(false, "parallel: mixed activity maps"); return }
+            check(mixed.kind == .chat && mixed.alsoRunning.map(\.id) == ["t-cron", "t-trig", "t-task"]
+                  && mixed.alsoRunning.map(\.kind) == [.schedule, .trigger, .task],
+                  "parallel: the own turn shows, the others keep Nod's order")
+            check(mixed.alsoRunning[0].step == "Reading **mail**" && mixed.alsoRunning[1].step == "Running a command"
+                  && mixed.alsoRunning[1].doing == .tool && mixed.alsoRunning[0].title == "Morning brief"
+                  && abs(mixed.alsoRunning[0].since.timeIntervalSince1970 - 1794556800.125) < 0.01,
+                  "parallel: other work keeps title, step (or tool label), doing and start")
+            check(mixed.hasBackgroundOther, "parallel: a scheduled run or trigger beside the work is background")
+            check(try map([chat, task])?.hasBackgroundOther == false, "parallel: a task beside the chat is not background")
+
+            // Only background work: the first one shows.
+            guard let quiet = try map([trigger, cron]) else { check(false, "parallel: background-only activity maps"); return }
+            check(quiet.kind == .trigger && quiet.title == "New invoice" && quiet.alsoRunning.map(\.id) == ["t-cron"],
+                  "parallel: with only background work the first one shows")
+
+            // A repeated turn id still gives each row its own id.
+            check(try Set(map([chat, task, task])?.alsoRunning.map(\.id) ?? []).count == 2,
+                  "parallel: repeated turn ids stay distinct")
+        } catch { check(false, "parallel fixtures decode: \(error)") }
     }
 
     /// Fields Nod v0.10.5 (407cc05) added: approval card question, decline label and work; activity recent steps and

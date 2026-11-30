@@ -97,6 +97,12 @@ enum IslandSnapshots {
         Scene(name: "answer-rich-card-open", state: .done(summary: IslandSamples.richCard.text), open: true, prompt: PromptDraft(),
               answer: IslandSamples.richCard),
         Scene(name: "needs-you-cut-guarded", state: .needsYou(IslandSamples.cutNote, more: 0), open: true, guarded: true),
+        Scene(name: "working-parallel", state: IslandSamples.workingParallel),
+        Scene(name: "working-parallel-open", state: IslandSamples.workingParallel, open: true),
+        Scene(name: "working-cron", state: IslandSamples.workingCron),
+        Scene(name: "working-cron-open", state: IslandSamples.workingCron, open: true),
+        Scene(name: "working-trigger", state: IslandSamples.workingTrigger),
+        Scene(name: "working-trigger-open", state: IslandSamples.workingTrigger, open: true),
     ].map { scene in
         var scene = scene
         if scene.name == "working-open" { scene.open = true }

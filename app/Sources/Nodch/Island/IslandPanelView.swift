@@ -66,7 +66,10 @@ struct IslandPanelView: View {
     }
 
     private var heading: String {
-        model.showsPrompt ? "Ask Nod" : IslandPresentation.heading(model.tone)
+        if !model.showsPrompt, model.tone == .working {
+            return model.activity.map { IslandPresentation.workingHeading($0.kind) } ?? "Working"
+        }
+        return model.showsPrompt ? "Ask Nod" : IslandPresentation.heading(model.tone)
     }
 
     /// Beside the housing: the state on the left, the count or time on the right. A click on it folds the card away.
@@ -75,11 +78,11 @@ struct IslandPanelView: View {
             // The words when they fit beside the housing, the sign alone when they do not: never a cut word.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
-                    IslandGlyph(tone: model.tone, size: 13, pulses: false)
+                    IslandGlyph(tone: model.tone, size: 13, pulses: false, workKind: model.activity?.kind)
                     Text(heading).font(IslandStyle.line).foregroundStyle(IslandStyle.white(IslandStyle.primary))
                         .fixedSize()
                 }
-                IslandGlyph(tone: model.tone, size: 13, pulses: false)
+                IslandGlyph(tone: model.tone, size: 13, pulses: false, workKind: model.activity?.kind)
             }
             .padding(.leading, IslandStyle.padding)
             .padding(.trailing, 6)
@@ -103,7 +106,12 @@ struct IslandPanelView: View {
         if !model.showsPrompt, let (_, more) = model.approval, more > 0 {
             IslandMoreBadge(more: more)
         } else if !model.showsPrompt, let activity = model.activity {
-            IslandElapsed(since: activity.since).font(IslandStyle.line).foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+            HStack(spacing: 6) {
+                if !activity.alsoRunning.isEmpty {
+                    IslandMoreBadge(more: activity.alsoRunning.count, warm: activity.hasBackgroundOther, running: true)
+                }
+                IslandElapsed(since: activity.since).font(IslandStyle.line).foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+            }
         } else if model.showsPrompt, let hotkey = model.hotkey {
             Text(hotkey).font(Font(IslandMetrics.hintFont as CTFont)).foregroundStyle(IslandStyle.white(IslandStyle.tertiary))
         }
@@ -112,7 +120,7 @@ struct IslandPanelView: View {
     /// Below the menu bar the card carries its own header.
     private var header: some View {
         HStack(spacing: 8) {
-            IslandGlyph(tone: model.tone, size: 14, pulses: false)
+            IslandGlyph(tone: model.tone, size: 14, pulses: false, workKind: model.activity?.kind)
             Text(heading).font(IslandStyle.line).foregroundStyle(IslandStyle.white(IslandStyle.primary))
             Spacer(minLength: 0)
             rowTrailing
@@ -734,9 +742,18 @@ struct IslandStatusCard: View {
         let card = activity.map(IslandPresentation.workingCard) ?? (title: "Working…", step: nil)
         let scope = activity?.stopScope ?? .thread
         return VStack(alignment: .leading, spacing: IslandStyle.gap) {
-            Text(card.title)
-                .font(IslandStyle.title).foregroundStyle(IslandStyle.white(IslandStyle.primary))
-                .fixedSize(horizontal: false, vertical: true)
+            if let kind = activity?.kind, kind != .chat {
+                VStack(alignment: .leading, spacing: 4) {
+                    kindEyebrow(kind)
+                    Text(card.title)
+                        .font(IslandStyle.title).foregroundStyle(IslandStyle.white(IslandStyle.primary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(card.title)
+                    .font(IslandStyle.title).foregroundStyle(IslandStyle.white(IslandStyle.primary))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             let site = activity?.site.flatMap { $0.isEmpty ? nil : $0 }
             if card.step != nil || site != nil { VStack(alignment: .leading, spacing: 7) {
                 // The header's sign already spins; the step gets a quiet arrow, not a second spinner.
@@ -754,6 +771,7 @@ struct IslandStatusCard: View {
                 }
             } }
             if let recent = activity?.recent, !recent.isEmpty { trail(Array(recent.suffix(4))) }
+            if let others = activity?.alsoRunning, !others.isEmpty { alsoRunning(others) }
             if let error = model.actionError { IslandErrorLine(text: error) }
             HStack(spacing: IslandStyle.buttonGap) {
                 IslandOpenButton(model: model)
@@ -771,6 +789,63 @@ struct IslandStatusCard: View {
                 .help("\(IslandPresentation.stopName(scope)) (⌘.)")
                 .accessibilityLabel(IslandPresentation.stopName(scope))
                 .accessibilityHint("Command-Period")
+            }
+        }
+    }
+
+    /// What started the work on show, above its title: a scheduled run, a trigger or a task.
+    private func kindEyebrow(_ kind: WorkActivity.Kind) -> some View {
+        let label = switch kind { case .schedule: "Scheduled"; case .trigger: "Trigger"; case .task, .chat: "Task" }
+        return HStack(spacing: 5) {
+            Image(systemName: IslandWorkKind.symbol(kind)).font(.system(size: 10, weight: .semibold))
+                .accessibilityHidden(true)
+            Text(label)
+        }
+        .font(IslandStyle.caption.weight(.semibold))
+        .foregroundStyle(IslandWorkKind.tint(kind))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The most other pieces of work the card lists; the rest are only counted.
+    private static let alsoRunningLimit = 5
+
+    /// Other work Nod runs at the same time, one quiet row each. Nothing here can be stopped or switched to: the card
+    /// stays on the work on show, and Nod's own window has the rest.
+    private func alsoRunning(_ others: [WorkActivity.ParallelWork]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Rectangle().fill(IslandStyle.white(0.1)).frame(height: 1)
+                .accessibilityHidden(true)
+            Text("Also running (\(others.count))")
+                .font(IslandStyle.caption.weight(.semibold))
+                .foregroundStyle(IslandStyle.white(IslandStyle.tertiary))
+                .accessibilityAddTraits(.isHeader)
+            ForEach(others.prefix(Self.alsoRunningLimit)) { item in
+                let summary = IslandPresentation.parallelSummary(item)
+                HStack(spacing: 8) {
+                    Image(systemName: IslandWorkKind.symbol(item.kind)).font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(IslandWorkKind.tint(item.kind))
+                        .frame(width: 14, height: 14)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(summary.title).font(IslandStyle.small.weight(.medium))
+                            .foregroundStyle(IslandStyle.white(IslandStyle.primary - 0.1))
+                            .lineLimit(1).truncationMode(.tail)
+                        Text(summary.subtitle).font(IslandStyle.caption)
+                            .foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+                            .lineLimit(1).truncationMode(.tail)
+                    }
+                    Spacer(minLength: 6)
+                    IslandElapsed(since: item.since).font(IslandStyle.caption)
+                        .foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+                }
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(IslandStyle.white(0.06)))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(summary.title + ", " + summary.subtitle + ", running for "
+                                    + IslandPresentation.elapsed(Date().timeIntervalSince(item.since)))
+            }
+            if others.count > Self.alsoRunningLimit {
+                Text("+\(others.count - Self.alsoRunningLimit) more in Nod")
+                    .font(IslandStyle.caption).foregroundStyle(IslandStyle.white(IslandStyle.tertiary))
             }
         }
     }

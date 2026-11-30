@@ -207,7 +207,10 @@ final class IslandController {
     static func compact(_ model: IslandModel, _ placement: IslandPlacement, now: Date = Date()) -> (leading: CGFloat, trailing: CGFloat)? {
         guard let wing = model.wing(notch: placement.isNotch) else { return nil }
         let elapsed = model.activity.map { now.timeIntervalSince($0.since) }
-        return IslandMetrics.wing(wing, line: model.wingLine, elapsed: elapsed, took: IslandPresentation.took(model.state), hint: model.hotkey ?? "", notch: placement.isNotch)
+        let drop = model.isOpen ? IslandDropZone.none : model.dropZone
+        let showsWorkKind = IslandCompactView.showsWorkKind(tone: model.tone, kind: model.activity?.kind, drop: drop, wing: wing)
+        return IslandMetrics.wing(wing, line: model.wingLine, elapsed: elapsed, took: IslandPresentation.took(model.state),
+                                  hint: model.hotkey ?? "", notch: placement.isNotch, showsWorkKind: showsWorkKind)
     }
 
     /// The content the wing shows and its sides after the geometry clamped them. A wing going back to rest keeps its
@@ -217,7 +220,8 @@ final class IslandController {
         let drop = model.isOpen ? IslandDropZone.none : model.dropZone
         let activity = model.activity
         let shown = IslandModel.Shown(tone: model.tone, wing: wing, line: model.wingLine, since: activity?.since,
-                                     stopScope: activity?.stopScope, took: IslandPresentation.took(model.state), drop: drop)
+                                     stopScope: activity?.stopScope, took: IslandPresentation.took(model.state), drop: drop,
+                                     workKind: activity?.kind)
         if shown != model.shown { model.shown = shown }
         let rect = IslandGeometry.compact(placement, leading: compact.leading, trailing: compact.trailing)
         var layout = model.layout

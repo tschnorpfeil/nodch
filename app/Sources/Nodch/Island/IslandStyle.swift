@@ -90,6 +90,8 @@ enum IslandMetrics {
     static let pillInner: CGFloat = 5
     static let stop: CGFloat = 20
     static let chevron: CGFloat = 12
+    /// The small sign beside the spinner for a scheduled run or a trigger (an 11 pt symbol).
+    static let workKind: CGFloat = 12
 
     static func width(_ text: String, font: NSFont = lineFont) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
@@ -101,11 +103,13 @@ enum IslandMetrics {
     }
 
     /// Widths of the leading and trailing part of the wing, before the geometry clamps them.
-    static func wing(_ wing: IslandWing, line: String, elapsed: TimeInterval?, took: TimeInterval? = nil, hint: String, notch: Bool) -> (leading: CGFloat, trailing: CGFloat) {
+    static func wing(_ wing: IslandWing, line: String, elapsed: TimeInterval?, took: TimeInterval? = nil, hint: String, notch: Bool,
+                     showsWorkKind: Bool = false) -> (leading: CGFloat, trailing: CGFloat) {
         let inner = notch ? Self.inner : pillInner
         var leading: CGFloat = 0
         if wing.showsGlyph || wing.showsLine {
             leading = inset + (wing.showsGlyph ? glyph : 0)
+            if wing.showsGlyph, showsWorkKind { leading += glyphGap + workKind }
             if wing.showsLine, !line.isEmpty { leading += (wing.showsGlyph ? glyphGap : 0) + width(line) }
             leading += inner
         }

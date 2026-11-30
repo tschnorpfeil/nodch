@@ -28,6 +28,10 @@ extension IslandChecks {
               && P.openPage(.working(background), prompt: false, answerShown: false) == .tasks
               && P.openPage(.working(chat), prompt: false, answerShown: false) == .chat,
               "targets: a scheduled run or a task opens Nod's tasks page, the chat's turn the chat")
+        var chatWithOthers = chat
+        chatWithOthers.alsoRunning = [.init(id: "o", kind: .task, title: "Watch prices", step: nil, site: nil, since: now, doing: .model)]
+        check(P.openPage(.working(chatWithOthers), prompt: false, answerShown: false) == .tasks,
+              "targets: the chat's turn with other work beside it opens Nod's tasks page")
         check(scheduled.stopScope == .thread && background.stopScope == .task(task), "targets: a schedule id alone does not change what Stop stops")
 
         // Return under question Q1 while the microphone finishes: the send still names Q1.

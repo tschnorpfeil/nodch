@@ -7,6 +7,23 @@ import Observation
 /// What Nod is doing, mapped from Nod's `Activity` (src/shared/contracts.ts).
 public struct WorkActivity: Equatable, Sendable {
     public enum Doing: String, Sendable { case queued, model, tool }
+    /// What started the work: the chat's own turn, a task, a scheduled run, or a background event trigger.
+    public enum Kind: String, Equatable, Sendable { case chat, task, schedule, trigger }
+    /// Another activity Nod runs at the same time (Nod's `activity[]` beyond the one on show).
+    public struct ParallelWork: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var kind: Kind
+        public var title: String?
+        public var step: String?
+        public var site: String?
+        public var since: Date
+        public var doing: Doing
+
+        public init(id: String, kind: Kind, title: String?, step: String?, site: String?, since: Date, doing: Doing) {
+            self.id = id; self.kind = kind; self.title = title; self.step = step; self.site = site
+            self.since = since; self.doing = doing
+        }
+    }
     public var title: String?
     public var step: String?
     public var site: String?
@@ -27,12 +44,22 @@ public struct WorkActivity: Equatable, Sendable {
     }
     /// Up to the last four steps Nod finished, each with a summary.
     public var recent: [RecentStep]
+    /// What started the work on show.
+    public var kind: Kind
+    /// Everything else Nod runs right now, in Nod's order.
+    public var alsoRunning: [ParallelWork]
 
+    /// `kind` nil infers it from the ids: a schedule id means a scheduled run, a task id a task, otherwise the chat.
     public init(title: String?, step: String?, site: String?, since: Date, doing: Doing, taskID: String? = nil,
-                scheduleID: String? = nil, recent: [RecentStep] = []) {
+                scheduleID: String? = nil, recent: [RecentStep] = [], kind: Kind? = nil, alsoRunning: [ParallelWork] = []) {
         self.title = title; self.step = step; self.site = site; self.since = since; self.doing = doing
         self.taskID = taskID; self.scheduleID = scheduleID; self.recent = recent
+        self.kind = kind ?? (scheduleID != nil ? .schedule : taskID != nil ? .task : .chat)
+        self.alsoRunning = alsoRunning
     }
+
+    /// A scheduled run or a background trigger runs beside the work on show.
+    public var hasBackgroundOther: Bool { alsoRunning.contains { $0.kind == .schedule || $0.kind == .trigger } }
 
     /// What Stop stops for this activity: the task on show, or all of the thread's work when it has no task.
     public var stopScope: StopScope { taskID.map(StopScope.task) ?? .thread }

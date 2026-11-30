@@ -60,6 +60,7 @@ extension IslandChecks {
         check(workWing?.showsElapsed == true && workWing?.showsStop == true, "presentation: working shows elapsed time and Stop")
         check(P.wing(b, tone: .needsYou, hovering: false)?.more == 2 && P.wing(a, tone: .needsYou, hovering: false)?.more == 0,
               "presentation: needs you counts further approvals")
+        parallel(since: since)
 
         // Lines.
         check(P.line(working) == "Reading invoices · mail.google.com", "presentation: the wing names step and site")
@@ -105,5 +106,50 @@ extension IslandChecks {
         // Elapsed time.
         check(P.elapsed(7) == "0:07" && P.elapsed(725) == "12:05" && P.elapsed(3723) == "1:02:03" && P.elapsed(-3) == "0:00",
               "presentation: elapsed time reads m:ss and h:mm:ss")
+    }
+
+    /// Parallel work: the wing counts it, the card names its kind, and each other piece reads in one row.
+    static func parallel(since: Date) {
+        typealias P = IslandPresentation
+        typealias Item = WorkActivity.ParallelWork
+        let single = WorkActivity(title: "Expense report", step: "Reading", site: nil, since: since, doing: .tool)
+        let taskItem = Item(id: "t", kind: .task, title: "Watch prices", step: nil, site: nil, since: since, doing: .model)
+        let cronItem = Item(id: "c", kind: .schedule, title: nil, step: "Reading **mail**", site: "mail.google.com", since: since, doing: .tool)
+        let triggerItem = Item(id: "g", kind: .trigger, title: "New invoice", step: nil, site: nil, since: since, doing: .queued)
+        var withTask = single; withTask.alsoRunning = [taskItem]
+        var withCron = single; withCron.alsoRunning = [taskItem, cronItem]
+        var withTrigger = single; withTrigger.alsoRunning = [triggerItem]
+
+        check(P.wing(.working(single), tone: .working, hovering: false) == IslandWing(showsElapsed: true, showsStop: true),
+              "parallel: a single activity's wing is unchanged")
+        let taskWing = P.wing(.working(withTask), tone: .working, hovering: false)
+        check(taskWing?.more == 1 && taskWing?.moreWarm == false, "parallel: a task beside the work counts, in the accent")
+        let cronWing = P.wing(.working(withCron), tone: .working, hovering: false)
+        check(cronWing?.more == 2 && cronWing?.moreWarm == true, "parallel: a scheduled run beside the work turns the count warm")
+        check(P.wing(.working(withTrigger), tone: .working, hovering: false)?.moreWarm == true, "parallel: a trigger turns the count warm")
+        check(!single.hasBackgroundOther && !withTask.hasBackgroundOther && withCron.hasBackgroundOther,
+              "parallel: only a scheduled run or a trigger is background")
+
+        check(WorkActivity(title: nil, step: nil, site: nil, since: since, doing: .model).kind == .chat
+              && WorkActivity(title: nil, step: nil, site: nil, since: since, doing: .model, taskID: "t").kind == .task
+              && WorkActivity(title: nil, step: nil, site: nil, since: since, doing: .model, taskID: "t", scheduleID: "s").kind == .schedule
+              && WorkActivity(title: nil, step: nil, site: nil, since: since, doing: .model, kind: .trigger).kind == .trigger,
+              "parallel: the kind follows the ids unless given")
+
+        check(P.workingHeading(.schedule) == "Scheduled" && P.workingHeading(.trigger) == "Trigger"
+              && P.workingHeading(.chat) == "Working" && P.workingHeading(.task) == "Working",
+              "parallel: the working header names a scheduled run or a trigger")
+
+        let titled = P.parallelSummary(taskItem)
+        check(titled.title == "Watch prices" && titled.subtitle == "Task · Thinking…", "parallel: a titled row says what Nod does")
+        let untitled = P.parallelSummary(cronItem)
+        check(untitled.title == "Reading mail" && untitled.subtitle == "Scheduled · mail.google.com",
+              "parallel: an untitled row shows the plain step once and the site")
+        var stepped = cronItem; stepped.title = "Morning brief"
+        check(P.parallelSummary(stepped).title == "Morning brief" && P.parallelSummary(stepped).subtitle == "Scheduled · Reading mail",
+              "parallel: a titled row shows the plain step under it")
+        check(P.parallelSummary(triggerItem).subtitle == "Trigger · Queued…", "parallel: a queued trigger says so")
+        let bare = P.parallelSummary(Item(id: "x", kind: .chat, title: " ", step: nil, site: nil, since: since, doing: .model))
+        check(bare.title == "Thinking…" && bare.subtitle == "Chat", "parallel: a bare row never repeats what Nod does")
     }
 }

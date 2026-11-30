@@ -82,6 +82,8 @@ import Observation
         var took: TimeInterval?
         /// Files are dragged toward (or over) the closed island.
         var drop = IslandDropZone.none
+        /// Working: what started the work on show, so a scheduled run or a trigger carries its own sign.
+        var workKind: WorkActivity.Kind? = nil
     }
 
     @ObservationIgnored var onCompactClick: () -> Void = {}
