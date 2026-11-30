@@ -140,6 +140,7 @@ private struct IslandChoiceRow<Label: View>: View {
     let highlighted: Bool
     let isPressed: Bool
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Without Xcode there is no SwiftUI macro plugin: `@State` is spelled out.
     private let hoverState = State(initialValue: false)
     private var hovering: Bool { hoverState.wrappedValue && isEnabled }
@@ -160,8 +161,8 @@ private struct IslandChoiceRow<Label: View>: View {
             .background(shape.fill(fill))
             .overlay(shape.stroke(highlighted ? IslandStyle.accent : .clear, lineWidth: 2))
             .contentShape(shape)
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .animation(.easeOut(duration: 0.12), value: isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isPressed)
             .onHover { hoverState.wrappedValue = $0 }
     }
 }

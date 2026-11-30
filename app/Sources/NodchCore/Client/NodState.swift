@@ -121,6 +121,8 @@ public struct NodStateMapper: Sendable {
     private var doneUntil: Date?
     private var doneSummary: String?
     private var doneTook: TimeInterval?
+    /// When the current `planningTasks` phase first showed, so refreshes do not reset its timer to 0:00.
+    private var planningSince: Date?
     /// A turn seen failing while connected; failures from before connecting or from proactive turns stay quiet.
     private var failedTurn: String?
     public var doneDuration: TimeInterval
@@ -131,7 +133,7 @@ public struct NodStateMapper: Sendable {
         defer { previous = state }
         // Another thread, or the same one cleared: nothing seen before belongs to what shows now.
         if previous?.threadId != state.threadId || previous?.chatClearedAt != state.chatClearedAt {
-            doneUntil = nil; doneSummary = nil; doneTook = nil; failedTurn = nil; previous = nil
+            doneUntil = nil; doneSummary = nil; doneTook = nil; planningSince = nil; failedTurn = nil; previous = nil
         }
         let approvals = state.messages.compactMap { message -> PendingApproval? in
             guard message.role == "assistant", let approval = message.approval, approval.state == "pending" else { return nil }
@@ -144,10 +146,10 @@ public struct NodStateMapper: Sendable {
                                    question: question, declineLabel: Self.trimmed(approval.decline),
                                    work: Self.work(message.work))
         }
-        if let first = approvals.first { doneUntil = nil; return .needsYou(first, more: approvals.count - 1) }
+        if let first = approvals.first { doneUntil = nil; planningSince = nil; return .needsYou(first, more: approvals.count - 1) }
         // Nod sorts activity by start; the person's own turn wins over older background work.
         if let activity = state.activity?.first(where: { $0.background != true }) ?? state.activity?.first {
-            doneUntil = nil
+            doneUntil = nil; planningSince = nil
             let recent = (activity.recent ?? []).compactMap { step -> WorkActivity.RecentStep? in
                 guard let summary = Self.trimmed(step.summary) else { return nil }
                 return .init(id: step.id, summary: summary, site: step.site)
@@ -161,15 +163,18 @@ public struct NodStateMapper: Sendable {
         let latest = state.turns.max { $0.createdAt < $1.createdAt }
         let planningStep = Self.trimmed(state.planningStep)
         if let running = state.turns.first(where: { $0.status == "running" || $0.status == "queued" }) {
-            doneUntil = nil
+            doneUntil = nil; planningSince = nil
             return .working(WorkActivity(title: nil, step: planningStep, site: nil, since: Self.date(running.createdAt) ?? now,
                                          doing: running.status == "queued" ? .queued : .model))
         }
         // A new chat: Nod plans its first tasks before any turn runs.
         if state.planningTasks == true {
             doneUntil = nil
-            return .working(WorkActivity(title: nil, step: planningStep ?? "Planning…", site: nil, since: now, doing: .model))
+            let since = planningSince ?? now
+            planningSince = since
+            return .working(WorkActivity(title: nil, step: planningStep ?? "Planning…", site: nil, since: since, doing: .model))
         }
+        planningSince = nil
         // A question Nod waits on outranks the "done" moment of the turn that asked it.
         if let asked = answer(state), asked.question != nil { doneUntil = nil; return .asks(asked) }
         if let latest, latest.status == "failed", latest.source != "event", let previous,
@@ -237,8 +242,8 @@ public struct NodStateMapper: Sendable {
     }
 
     private static func work(_ work: NodState.Message.Work?) -> NodWork? {
-        guard let work, let kind = NodWork.Kind(rawValue: work.kind) else { return nil }
-        return NodWork(kind: kind, title: work.title)
+        guard let work, let kind = NodWork.Kind(rawValue: work.kind), let title = trimmed(work.title) else { return nil }
+        return NodWork(kind: kind, title: title)
     }
 
     private static func trimmed(_ text: String?) -> String? {

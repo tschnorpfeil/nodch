@@ -163,6 +163,18 @@ import NodchCore
             if case .working(let work) = planner.map(try planning("succeeded", "Finding first tasks"), now: now) {
                 check(work.step == "Finding first tasks" && work.since == now && work.taskID == nil, "v0.10.5: planning tasks without a turn shows as work")
             } else { check(false, "v0.10.5: planning tasks without a turn shows as work") }
+            if case .working(let work) = planner.map(try planning("succeeded", "Still planning"), now: now.addingTimeInterval(5)) {
+                check(work.since == now, "v0.10.5: planning refresh keeps its original start time")
+            } else { check(false, "v0.10.5: planning refresh keeps its original start time") }
+            let blankWork = try edited(fixture(approval: "pending")) { json in
+                var messages = json["messages"] as! [[String: Any]]
+                messages[0]["work"] = ["kind": "task", "id": "t1", "title": "  \n "]
+                json["messages"] = messages
+            }
+            var workMapper = NodStateMapper()
+            if case .needsYou(let approval, _) = workMapper.map(blankWork, now: now) {
+                check(approval.work == nil, "v0.10.5: blank work title is omitted")
+            } else { check(false, "v0.10.5: blank work title is omitted") }
             var bare = NodStateMapper()
             if case .working(let work) = bare.map(try planning("succeeded", NSNull()), now: now) {
                 check(work.step == "Planning…", "v0.10.5: planning without a step says Planning…")

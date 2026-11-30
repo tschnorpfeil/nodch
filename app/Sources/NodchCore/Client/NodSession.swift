@@ -197,8 +197,9 @@ import Foundation
 
     public func answer(question: NodAnswer, choices: [NodQuestion.Choice], text: String) async throws {
         let started = generation
+        let gone: Set<Int> = question.question?.interactionID != nil ? [404] : []
         do { _ = try await client.answer(question: question, choices: choices, text: text); refreshAfterChange(started) }
-        catch let error as NodClientError { try await handleAnswerError(error, started) }
+        catch let error as NodClientError { try await handleAnswerError(error, started, gone: gone) }
     }
 
     /// Dismisses the open question once. A 409 or 404 means it is already gone: state is fetched again, nothing repeats.
