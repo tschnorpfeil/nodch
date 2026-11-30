@@ -18,23 +18,38 @@ http.createServer(async (req, res) => {
     const input = JSON.parse(body);
     const names = (input.tools || []).map(t => t.function.name);
     const last = input.messages.at(-1);
+    const system = input.messages.filter(m => m.role === 'system' || m.role === 'developer')
+      .map(m => typeof m.content === 'string' ? m.content : (m.content || []).map(c => c.text || '').join('')).join('\n');
     let data;
     try { data = JSON.parse(typeof last.content === 'string' ? last.content : ''); } catch {}
     let content = JSON.stringify({ text: 'Contract action completed.' });
     let call;
-    if (names.includes('manage_personal_context')) {
-      const alreadyCalled = input.messages.some(m => m.role === 'assistant' && m.tool_calls?.some(t => t.function.name === 'manage_personal_context'));
+    // Nod v0.10.5 renamed manage_personal_context to memory; accept either name.
+    const tool = ['memory', 'manage_personal_context'].find(name => names.includes(name));
+    if (tool) {
+      const alreadyCalled = input.messages.some(m => m.role === 'assistant' && m.tool_calls?.some(t => t.function.name === tool));
       call = alreadyCalled
         ? { name: 'send_message', arguments: JSON.stringify({ text: 'Proactive notifications are paused.', intent: 'final' }) }
-        : { name: 'manage_personal_context', arguments: JSON.stringify({ action: 'notification_preferences_update', args: { proactivePaused: true } }) };
+        : { name: tool, arguments: JSON.stringify({ action: 'notification_preferences_update', args: { proactivePaused: true } }) };
     } else if (data?.purpose === 'confirmation') {
-      content = JSON.stringify({ text: 'Pause proactive notifications? Nod will stop proactive notifications until you resume them.' });
+      content = JSON.stringify({
+        text: 'Pause proactive notifications? Nod will stop proactive notifications until you resume them.',
+        question: 'Pause proactive notifications?',
+        action: 'Pause',
+        decline: 'Keep on',
+      });
     } else if (data?.purpose === 'confirmation_review') {
       content = JSON.stringify({ valid: true });
-    } else if (input.messages.some(m => typeof m.content === 'string' && m.content.includes('You decide whether an AI assistant may run one action'))) {
+    } else if (system.includes('You decide whether an AI assistant may run one action') ||
+               input.messages.some(m => typeof m.content === 'string' && m.content.includes('You decide whether an AI assistant may run one action'))) {
       content = JSON.stringify({ run: false });
+    } else if (system.includes('Return only {"ok":true}.')) {
+      // Model selection check (src/server/composition.ts).
+      content = JSON.stringify({ ok: true });
+    } else if (system.includes('Write the short line Nod shows while it starts')) {
+      content = JSON.stringify({ line: 'Pausing proactive notifications' });
     }
-    console.log(JSON.stringify({ path: req.url, tools: names, purpose: data?.purpose, call: call?.name, content: call ? undefined : content }));
+    console.log(JSON.stringify({ path: req.url, tools: names, purpose: data?.purpose, system: system.slice(0, 80), call: call?.name, content: call ? undefined : content }));
     const id = 'chatcmpl-nodch';
     const tool_calls = call ? [{ index: 0, id: 'call_nodch', type: 'function', function: call }] : undefined;
     const finish = call ? 'tool_calls' : 'stop';
