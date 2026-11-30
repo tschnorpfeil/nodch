@@ -7,7 +7,7 @@ Docker, curl and git:
 scripts/contract.sh
 ```
 
-The script clones **unmodified Nod 915e4f1f0f5ee6e3af422bcc2814dc4c6a851cc1** into
+The script clones **unmodified Nod `407cc0526bb99612d37700005ec452c76009edb6` (`nod-v0.10.5`)** into
 `$TMPDIR/nodch-contract/nod` (falling back to `/tmp/nodch-contract`). It refuses a
 modified checkout. Dependencies are installed with `npx -y pnpm@10.34.5`; nothing
 is installed globally. Package-manager caches, per-run data and logs stay below
@@ -19,11 +19,13 @@ and Nod server default to ports 14311 and 14310. Override them with
 
 Nod runs with an isolated environment and a disposable vault key. No real model
 keys, connected accounts, browser container, voice models or paid services are
-needed. The stub calls Nod's real `manage_personal_context` tool with
+needed. The stub calls Nod's real `memory` tool (renamed from
+`manage_personal_context` in Nod v0.10.x) with
 `notification_preferences_update {proactivePaused:true}`. Its trust response
-requires confirmation; its confirmation and confirmation-review responses satisfy
-Nod's normal schemas. Nod creates and executes the approval itself. No database
-rows, server source, adapters or approval services are replaced by the fixture.
+requires confirmation; its confirmation response satisfies Nod's strict
+`{text, question, action, decline}` schema. Nod creates and executes the
+approval itself. No database rows, server source, adapters or approval services
+are replaced by the fixture.
 
 `NodchContract` uses the production `NodClient` and `NodSession` to assert:
 
@@ -79,7 +81,7 @@ let store = session.store
 session.start()
 ```
 
-The app does this in `makeNodSession` (Connection.swift): it creates the session
+The app does this in `NodConnection.connect()` (`Connection.swift`): it creates the session
 with the island's store and starts it. The session implements the `NodActions` seam
 in `Model.swift`. `openNod(path:)` opens the configured HTTP server plus the
 requested path in the browser using `NSWorkspace`. A nil path follows the
@@ -133,6 +135,17 @@ Sources in the pinned Nod checkout:
   attachments locally. Explicit approval answers still require nonempty text and
   no attachments. The real contract sends an attachment-only user message through
   the normal `/api/messages` route; no audio route is used.
+- `src/server/app.ts` (`POST /api/interactions/:id/select`, `POST /api/interactions/:id/dismiss`,
+  `POST /api/messages/:id/dismiss`) and `src/shared/contracts.ts`: open choice cards carry
+  `Message.interaction { id, status }`. Pure choice picks on an open interaction post `{ optionIds }`
+  to `/api/interactions/:id/select`; custom text or older Nod servers keep `POST /api/messages` with
+  `questionAnswer`. Explicit question dismissal posts `{}` to `/api/interactions/:id/dismiss` or
+  `/api/messages/:id/dismiss`. Closed interactions close the question locally; 409/404 refreshes state
+  without retrying.
+- `src/shared/contracts.ts` and `src/server/activity.ts`: `Activity` carries concurrent sessions
+  (`taskId`, `scheduleId`, `runId`, `background`) and up to four finished steps in `recent`.
+  `MessageApproval` carries optional `cardQuestion` and `decline`; `Message` carries optional `work`
+  and `presentation`; `AppState` carries `chatClearedAt`, `planningTasks` and `planningStep`.
 - `docs/src/content/docs/connect/local-models.mdx` and `src/providers/pi/`: the
   compatible provider uses `/v1/models` and OpenAI chat completions, including
   streamed tool calls. `NOD_TRUST_MODEL=selected` keeps all model calls on the
@@ -142,11 +155,11 @@ Deterministic, network-free checks are part of `swift run --package-path app
 NodchChecks`. A `URLProtocol` fixture covers SSE reconnects, event-triggered
 refreshes, coalescing, authentication failures, mutation bodies and no retries.
 
-## Latest acceptance output (2026-11-16)
+## Latest acceptance output (2026-11-30)
 
 `swift build --package-path app` and `swift run --package-path app NodchChecks`
 exited 0 (`All checks passed.`). `scripts/contract.sh` exited 0 against the
-pinned, unmodified Nod:
+pinned, unmodified Nod (`nod-v0.10.5`):
 
 ```text
 PASS without credentials -> 401
@@ -161,7 +174,7 @@ PASS upload text file -> Artifact with id, name, MIME and size
 PASS send attachment without text -> accepted
 PASS GET state with uploaded attachment -> 200
 PASS GET state -> sent message carries uploaded attachment
-PASS Nod pinned revision -> 915e4f1f0f5ee6e3af422bcc2814dc4c6a851cc1
+PASS Nod pinned revision -> 407cc0526bb99612d37700005ec452c76009edb6
 PASS Nod git status --porcelain -> clean
 ```
 

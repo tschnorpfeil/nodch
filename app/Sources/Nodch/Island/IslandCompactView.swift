@@ -38,11 +38,25 @@ struct IslandCompactView: View {
 
     private func accessibilityLabel(_ shown: IslandModel.Shown) -> String {
         if shown.drop != .none { return "Drop files for Nod" }
+        if shown.tone == .working {
+            let heading = switch shown.workKind {
+            case .schedule: "scheduled run"
+            case .trigger: "trigger running"
+            default: IslandPresentation.heading(.working).lowercased()
+            }
+            let more = shown.wing.more > 0 ? ". \(shown.wing.more) more running" : ""
+            return "Nod, \(heading): \(shown.line)\(more)"
+        }
         return switch shown.tone {
         case .rest: "nodch. Ask Nod"
         case .needsYou: "Nod needs you: \(shown.line)"
         default: "Nod, \(IslandPresentation.heading(shown.tone).lowercased()): \(shown.line)"
         }
+    }
+
+    /// A scheduled run or a trigger shows its sign beside the spinner; plain chat and task work look as before.
+    static func showsWorkKind(tone: IslandTone, kind: WorkActivity.Kind?, drop: IslandDropZone, wing: IslandWing) -> Bool {
+        tone == .working && drop == .none && wing.showsGlyph && (kind == .schedule || kind == .trigger)
     }
 
     private func leading(_ shown: IslandModel.Shown) -> some View {
@@ -53,7 +67,10 @@ struct IslandCompactView: View {
                     .frame(width: IslandMetrics.glyph, height: IslandMetrics.glyph)
                     .accessibilityHidden(true)
             } else if shown.wing.showsGlyph {
-                IslandGlyph(tone: shown.tone, size: IslandMetrics.glyph)
+                IslandGlyph(tone: shown.tone, size: IslandMetrics.glyph, workKind: shown.workKind)
+                if Self.showsWorkKind(tone: shown.tone, kind: shown.workKind, drop: shown.drop, wing: shown.wing) {
+                    IslandWorkKindIcon(kind: shown.workKind)
+                }
             }
             if shown.wing.showsLine, !shown.line.isEmpty {
                 Text(shown.line)
@@ -71,6 +88,10 @@ struct IslandCompactView: View {
 
     private func trailing(_ shown: IslandModel.Shown) -> some View {
         HStack(spacing: 6) {
+            // Working: the other work comes first, so elapsed time and Stop keep their place at the edge.
+            if shown.tone == .working, shown.wing.more > 0 {
+                IslandMoreBadge(more: shown.wing.more, warm: shown.wing.moreWarm, running: true)
+            }
             if shown.wing.showsElapsed, let since = shown.since {
                 IslandElapsed(since: since).font(IslandStyle.line).foregroundStyle(IslandStyle.white(IslandStyle.secondary))
             }
@@ -81,7 +102,7 @@ struct IslandCompactView: View {
                     .accessibilityLabel("Took \(IslandPresentation.elapsed(took))")
             }
             if shown.wing.showsStop, let scope = shown.stopScope { IslandStopButton(model: model, scope: scope) }
-            if shown.wing.more > 0 { IslandMoreBadge(more: shown.wing.more) }
+            if shown.tone != .working, shown.wing.more > 0 { IslandMoreBadge(more: shown.wing.more, warm: shown.wing.moreWarm) }
             if shown.wing.showsChevron {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                     .foregroundStyle(IslandStyle.white(IslandStyle.secondary))
@@ -104,13 +125,23 @@ struct IslandGlyph: View {
     var size: CGFloat = 14
     /// The raised hand pulses in the wing; in a header it holds still.
     var pulses = true
+    /// Working: a scheduled run turns the spinner warm, a trigger green; chat and task work keep the accent.
+    var workKind: WorkActivity.Kind? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var spinColor: Color {
+        switch workKind {
+        case .schedule: IslandStyle.warn
+        case .trigger: IslandStyle.ok
+        case .chat, .task, nil: IslandStyle.accent
+        }
+    }
 
     var body: some View {
         Group {
             switch tone {
             case .working:
-                SpinRing(size: size - 3, lineWidth: 1.75, color: IslandStyle.accent)
+                SpinRing(size: size - 3, lineWidth: 1.75, color: spinColor)
             case .rest:
                 Circle().fill(IslandStyle.ok).frame(width: 6, height: 6)
                     .accessibilityLabel("Connected")
@@ -278,15 +309,56 @@ struct IslandStopButton: View {
 
 struct IslandMoreBadge: View {
     let more: Int
+    /// A scheduled run or a trigger is among the others: the warm tint.
+    var warm = false
+    /// The others are work Nod runs, not approvals that wait.
+    var running = false
 
     var body: some View {
+        let tint = warm ? IslandStyle.warn : IslandStyle.accent
         Text("+\(more)")
             .font(IslandStyle.caption.weight(.bold)).monospacedDigit()
-            .foregroundStyle(IslandStyle.accent)
+            .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .frame(height: 18)
-            .background(Capsule().fill(IslandStyle.accent.opacity(0.2)))
+            .background(Capsule().fill(tint.opacity(0.2)))
             .fixedSize()
-            .accessibilityLabel("\(more) more waiting")
+            .accessibilityLabel(running ? "\(more) more running" : "\(more) more waiting")
+    }
+}
+
+/// The sign for what started a piece of work: a clock for a scheduled run, a bolt for a trigger, a checklist for a
+/// task and a bubble for the chat.
+enum IslandWorkKind {
+    static func symbol(_ kind: WorkActivity.Kind) -> String {
+        switch kind {
+        case .schedule: "clock"
+        case .trigger: "bolt.fill"
+        case .task: "checklist"
+        case .chat: "bubble.left"
+        }
+    }
+
+    static func tint(_ kind: WorkActivity.Kind) -> Color {
+        switch kind {
+        case .schedule: IslandStyle.warn
+        case .trigger: IslandStyle.ok
+        case .task, .chat: IslandStyle.accent
+        }
+    }
+}
+
+/// The wing's small sign beside the spinner for a scheduled run or a trigger.
+struct IslandWorkKindIcon: View {
+    let kind: WorkActivity.Kind?
+
+    var body: some View {
+        if let kind {
+            Image(systemName: IslandWorkKind.symbol(kind))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(IslandWorkKind.tint(kind))
+                .frame(width: IslandMetrics.workKind, height: IslandMetrics.glyph)
+                .accessibilityHidden(true)
+        }
     }
 }

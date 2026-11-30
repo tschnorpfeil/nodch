@@ -269,6 +269,7 @@ final class IslandPresenter: NSObject {
     /// Opens the card; `key` makes it key for typing (the person asked for it).
     func open(key: Bool) {
         guard placement != nil else { return }
+        if isPresented && (!key || panel.isKeyWindow) { return }
         panel.allowsKey = true
         if key { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
         guard !isPresented else { return }
@@ -447,17 +448,23 @@ final class IslandPresenter: NSObject {
                MainActor.assumeIsolated({ self.onCardKey?(key, modifier) ?? false }) {
                 return nil
             }
+            // A held Return or Shift-Return cannot outlast a question or prompt submit.
+            if event.type == .keyDown, event.isARepeat, let self, event.window === self.panel,
+               self.panel.isKeyWindow, self.view.model.showsPrompt,
+               let editor = self.panel.firstResponder as? NSTextView, editor.isFieldEditor, !editor.hasMarkedText(),
+               event.keyCode == 36 || event.keyCode == 76,
+               event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+                return nil
+            }
             if event.type == .keyDown, let self, event.window === self.panel,
                self.view.model.showsPrompt, self.panel.isKeyWindow,
                let editor = self.panel.firstResponder as? NSTextView, editor.isFieldEditor, !editor.hasMarkedText(),
                event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-               MainActor.assumeIsolated({
-                   if event.isARepeat, event.keyCode == 36 || event.keyCode == 76 { return true }
-                   return self.onQuestionKey?(event.keyCode) ?? false
-               }) {
+               MainActor.assumeIsolated({ self.onQuestionKey?(event.keyCode) ?? false }) {
                 return nil
             }
             let escape = event.type == .keyDown && event.keyCode == 53 && event.window === self?.panel
+            if escape && event.isARepeat { return nil }
             if event.type == .keyDown && !escape { return event }
             let inPanel = event.window === self?.panel
             let location = event.locationInWindow

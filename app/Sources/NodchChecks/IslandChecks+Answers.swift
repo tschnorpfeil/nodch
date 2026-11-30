@@ -63,6 +63,20 @@ extension IslandChecks {
         check(listening.answerChoice() == [.stopVoice(finalize: false)] && listening.voice == .off && listening.text == "morgen",
               "answers: a choice turns the microphone off and keeps its words")
 
+        // A card Nod sent without text reads by its summary in the wing.
+        let id0 = "00000000-0000-4000-8000-0000000000"
+        let card = """
+        {"threadId":"\(id0)01","messages":[{"id":"\(id0)30","role":"assistant","text":"","turnId":"\(id0)a3","createdAt":"2026-11-13T08:02:00.000Z","presentation":{"type":"compare","title":"Which **laptop**?","verdict":"Take the Air."}}],"turns":[{"id":"\(id0)a3","status":"running","source":"user","createdAt":"2026-11-13T08:00:00.000Z","finishedAt":null,"error":null}],"activity":[]}
+        """
+        var cards = NodStateMapper()
+        _ = try? cards.map(NodState.decode(Data(card.utf8)))
+        let finished = card.replacingOccurrences(of: "\"status\":\"running\"", with: "\"status\":\"succeeded\"")
+        if let state = try? NodState.decode(Data(finished.utf8)), case .done(let summary, _) = cards.map(state) {
+            check(P.line(.done(summary: summary, took: nil)) == "Which laptop? Take the Air. Open in Nod for the full card."
+                  && cards.answer(state)?.hasRichCard == true,
+                  "answers: a card without text reads by its title and verdict, and says the full card is in Nod")
+        } else { check(false, "answers: a card without text reads by its title and verdict") }
+
         // The mapper turns an open question into `.asks` once no turn runs.
         let id = "00000000-0000-4000-8000-0000000000"
         let json = """

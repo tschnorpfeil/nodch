@@ -24,6 +24,13 @@ extension IslandChecks {
         check(P.endsAnswerReady(working) && P.endsAnswerReady(.failed(message: "x"))
               && !P.endsAnswerReady(.offline(reason: "Event stream disconnected.")) && !P.endsAnswerReady(.rest),
               "ready: a dropped connection keeps the unread answer; new work ends it")
+        let newer = NodAnswer(id: "m2", text: "Newer", at: now)
+        check(!P.endsAnswerReady(.rest, answer: answer, kept: "m1")
+              && !P.endsAnswerReady(.offline(reason: "Event stream disconnected."), answer: answer, kept: "m1")
+              && P.endsAnswerReady(.rest, answer: nil, kept: "m1")
+              && P.endsAnswerReady(.offline(reason: "Disconnected"), answer: nil, kept: "m1")
+              && P.endsAnswerReady(.rest, answer: newer, kept: "m1"),
+              "ready: clearing chat, switching servers or replacing the answer ends Answer ready")
         check(P.shownAnswer(answer, state: .rest, now: now, kept: "m1") == answer && P.shownAnswer(answer, state: .rest, now: now) == nil,
               "ready: the kept answer shows however late the card opens")
         check(P.announcement(from: working, to: done, answerArrived: true) == "Nod’s answer is ready"

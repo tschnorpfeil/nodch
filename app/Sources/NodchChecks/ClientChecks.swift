@@ -24,7 +24,7 @@ import NodchCore
         check(batch.append(Data("data: a\n\ndata: b\n\n".utf8)).map(\.data) == ["a", "b"], "SSE multiple events in one chunk")
     }
 
-    // Matches src/shared/contracts.ts and GET /api/state at Nod 915e4f1.
+    // Matches src/shared/contracts.ts and GET /api/state at Nod v0.10.5 (407cc05).
     static func fixture(status: String = "succeeded", approval: String? = nil, activity: Bool = false,
                         thread: String = "00000000-0000-4000-8000-000000000001") -> Data {
         let card = approval.map { ",\"approval\":{\"id\":\"00000000-0000-4000-8000-000000000004\",\"state\":\"\($0)\",\"title\":\"Pause notifications?\",\"app\":\"Nod\",\"slug\":\"nod\",\"fields\":[{\"label\":\"Paused\",\"value\":\"Yes\"}],\"body\":\"Preview\",\"bodyCut\":true}" } ?? ""
@@ -98,7 +98,158 @@ import NodchCore
             } else { check(false, "queued turn maps") }
             _ = fresh.map(running)
             check(fresh.map(try .decode(fixture(thread: "another-thread"))) == .rest, "thread change does not announce old completion")
+            v0105MappingChecks(now: now)
+            parallelMappingChecks(now: now)
         } catch { check(false, "JSON fixtures decode: \(error)") }
+    }
+
+    /// Nod v0.10.5's `activity[]` lists every running piece of work: the one on show and what else runs beside it.
+    static func parallelMappingChecks(now: Date) {
+        do {
+            let base = (try JSONSerialization.jsonObject(with: fixture(status: "running", activity: true)) as! [String: Any])
+            let item = (base["activity"] as! [[String: Any]])[0]
+            func entry(_ turn: String, title: String?, task: String? = nil, schedule: String? = nil, background: Bool? = nil,
+                       step: String? = nil, tool: String? = nil, doing: String = "model") -> [String: Any] {
+                var copy = item
+                copy["turnId"] = turn; copy["title"] = title ?? NSNull(); copy["taskId"] = task ?? NSNull()
+                copy["step"] = step ?? NSNull(); copy["tool"] = tool ?? NSNull(); copy["site"] = NSNull(); copy["doing"] = doing
+                if let schedule { copy["scheduleId"] = schedule }
+                if let background { copy["background"] = background }
+                return copy
+            }
+            func map(_ entries: [[String: Any]]) throws -> WorkActivity? {
+                var json = base; json["activity"] = entries
+                var mapper = NodStateMapper()
+                if case .working(let work) = mapper.map(try .decode(JSONSerialization.data(withJSONObject: json)), now: now) { return work }
+                return nil
+            }
+            let cron = entry("t-cron", title: "Morning brief", schedule: "s1", background: true, step: "Reading **mail**")
+            let trigger = entry("t-trig", title: "New invoice", background: true, tool: "Running a command", doing: "tool")
+            let task = entry("t-task", title: "Watch prices", task: "00000000-0000-4000-8000-00000000d0c1")
+            let chat = entry("t-chat", title: nil, doing: "queued")
+
+            // Kinds: a schedule id wins over the background flag; background alone is a trigger; a task id a task.
+            check(try map([chat])?.kind == .chat && map([task])?.kind == .task && map([cron])?.kind == .schedule
+                  && map([trigger])?.kind == .trigger, "parallel: each activity maps to chat, task, schedule or trigger")
+            check(try map([chat])?.alsoRunning == [], "parallel: a single activity runs alone")
+
+            // The person's own turn is on show; the rest keep Nod's order.
+            guard let mixed = try map([cron, trigger, chat, task]) else { check(false, "parallel: mixed activity maps"); return }
+            check(mixed.kind == .chat && mixed.alsoRunning.map(\.id) == ["t-cron", "t-trig", "t-task"]
+                  && mixed.alsoRunning.map(\.kind) == [.schedule, .trigger, .task],
+                  "parallel: the own turn shows, the others keep Nod's order")
+            check(mixed.alsoRunning[0].step == "Reading **mail**" && mixed.alsoRunning[1].step == "Running a command"
+                  && mixed.alsoRunning[1].doing == .tool && mixed.alsoRunning[0].title == "Morning brief"
+                  && abs(mixed.alsoRunning[0].since.timeIntervalSince1970 - 1794556800.125) < 0.01,
+                  "parallel: other work keeps title, step (or tool label), doing and start")
+            check(mixed.hasBackgroundOther, "parallel: a scheduled run or trigger beside the work is background")
+            check(try map([chat, task])?.hasBackgroundOther == false, "parallel: a task beside the chat is not background")
+
+            // Only background work: the first one shows.
+            guard let quiet = try map([trigger, cron]) else { check(false, "parallel: background-only activity maps"); return }
+            check(quiet.kind == .trigger && quiet.title == "New invoice" && quiet.alsoRunning.map(\.id) == ["t-cron"],
+                  "parallel: with only background work the first one shows")
+
+            // A repeated turn id still gives each row its own id.
+            check(try Set(map([chat, task, task])?.alsoRunning.map(\.id) ?? []).count == 2,
+                  "parallel: repeated turn ids stay distinct")
+        } catch { check(false, "parallel fixtures decode: \(error)") }
+    }
+
+    /// Fields Nod v0.10.5 (407cc05) added: approval card question, decline label and work; activity recent steps and
+    /// scheduleId; chatClearedAt, planningTasks and planningStep.
+    static func v0105MappingChecks(now: Date) {
+        func edited(_ data: Data, _ change: (inout [String: Any]) -> Void) throws -> NodState {
+            var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            change(&json)
+            return try .decode(JSONSerialization.data(withJSONObject: json))
+        }
+        do {
+            func approvalState(fields: Bool, cardQuestion: String?, decline: String?) throws -> NodState {
+                try edited(fixture(approval: "pending")) { json in
+                    var messages = json["messages"] as! [[String: Any]]
+                    var approval = messages[0]["approval"] as! [String: Any]
+                    if !fields { approval["fields"] = [] }
+                    approval["cardQuestion"] = cardQuestion; approval["decline"] = decline
+                    messages[0]["approval"] = approval
+                    messages[0]["work"] = ["kind": "schedule", "id": "00000000-0000-4000-8000-0000000000e1", "title": "Morning brief"]
+                    json["messages"] = messages
+                }
+            }
+            var mapper = NodStateMapper()
+            if case .needsYou(let approval, _) = mapper.map(try approvalState(fields: true, cardQuestion: " Pause them? ", decline: " Keep them on ")) {
+                check(approval.question == "Pause them?" && approval.declineLabel == "Keep them on"
+                      && approval.work == NodWork(kind: .schedule, title: "Morning brief"),
+                      "v0.10.5: an approval with fields shows Nod's card question, its decline label and its work")
+            } else { check(false, "v0.10.5: an approval with fields shows Nod's card question") }
+            if case .needsYou(let approval, _) = mapper.map(try approvalState(fields: false, cardQuestion: "Pause them?", decline: " ")) {
+                check(approval.question == "Finished" && approval.declineLabel == nil,
+                      "v0.10.5: without fields the message text is the question; a blank decline label is nil")
+            } else { check(false, "v0.10.5: without fields the message text is the question") }
+            if case .needsYou(let approval, _) = mapper.map(try approvalState(fields: true, cardQuestion: "  ", decline: nil)) {
+                check(approval.question == "Finished", "v0.10.5: a blank card question falls back to the message text")
+            } else { check(false, "v0.10.5: a blank card question falls back to the message text") }
+
+            // Activity: the four newest finished steps with a summary (Nod orders recent newest-first), and its schedule id.
+            let schedule = "00000000-0000-4000-8000-0000000000e2"
+            let scheduled = try edited(fixture(status: "running", activity: true)) { json in
+                var items = json["activity"] as! [[String: Any]]
+                items[0]["scheduleId"] = schedule; items[0]["runId"] = "00000000-0000-4000-8000-0000000000e3"
+                items[0]["recent"] = (1...6).map { ["id": "r\($0)", "summary": $0 == 2 ? " " : " Step \($0) ", "site": $0 == 1 ? "example.org" : NSNull()] }
+                json["activity"] = items
+            }
+            check(scheduled.activity?.first?.runId?.hasSuffix("e3") == true && scheduled.activity?.first?.recent?.count == 6,
+                  "v0.10.5: Activity decodes recent, scheduleId and runId")
+            if case .working(let work) = mapper.map(scheduled, now: now) {
+                check(work.scheduleID == schedule && work.recent.map(\.id) == ["r1", "r3", "r4", "r5"]
+                      && work.recent.first?.summary == "Step 1" && work.recent.first?.site == "example.org",
+                      "v0.10.5: working keeps the four newest steps with a summary in server order and the schedule id")
+            } else { check(false, "v0.10.5: working keeps recent steps") }
+
+            // Planning: a planning step fills a running turn without activity; planning alone shows as work.
+            let planning = { (status: String, step: Any) in
+                try edited(fixture(status: status)) { json in json["planningTasks"] = true; json["planningStep"] = step }
+            }
+            var planner = NodStateMapper()
+            if case .working(let work) = planner.map(try planning("running", " Looking at your **calendar** "), now: now) {
+                check(work.step == "Looking at your **calendar**" && work.doing == .model, "v0.10.5: a running turn without activity shows the planning step")
+            } else { check(false, "v0.10.5: a running turn without activity shows the planning step") }
+            if case .working(let work) = planner.map(try planning("succeeded", "Finding first tasks"), now: now) {
+                check(work.step == "Finding first tasks" && work.since == now && work.taskID == nil, "v0.10.5: planning tasks without a turn shows as work")
+            } else { check(false, "v0.10.5: planning tasks without a turn shows as work") }
+            if case .working(let work) = planner.map(try planning("succeeded", "Still planning"), now: now.addingTimeInterval(5)) {
+                check(work.since == now, "v0.10.5: planning refresh keeps its original start time")
+            } else { check(false, "v0.10.5: planning refresh keeps its original start time") }
+            let blankWork = try edited(fixture(approval: "pending")) { json in
+                var messages = json["messages"] as! [[String: Any]]
+                messages[0]["work"] = ["kind": "task", "id": "t1", "title": "  \n "]
+                json["messages"] = messages
+            }
+            var workMapper = NodStateMapper()
+            if case .needsYou(let approval, _) = workMapper.map(blankWork, now: now) {
+                check(approval.work == nil, "v0.10.5: blank work title is omitted")
+            } else { check(false, "v0.10.5: blank work title is omitted") }
+            var bare = NodStateMapper()
+            if case .working(let work) = bare.map(try planning("succeeded", NSNull()), now: now) {
+                check(work.step == "Planning…", "v0.10.5: planning without a step says Planning…")
+            } else { check(false, "v0.10.5: planning without a step says Planning…") }
+            var idle = NodStateMapper()
+            let notPlanning = try edited(fixture()) { json in json["planningTasks"] = false; json["planningStep"] = "x" }
+            check(idle.map(notPlanning, now: now) == .rest, "v0.10.5: planningTasks false stays at rest")
+
+            // A cleared chat starts over: the turn that finished before the clear is not announced.
+            var cleared = NodStateMapper()
+            _ = cleared.map(try .decode(fixture(status: "running")), now: now)
+            let clearedState = try edited(fixture()) { $0["chatClearedAt"] = "2026-11-13T08:10:00.000Z" }
+            check(clearedState.chatClearedAt == "2026-11-13T08:10:00.000Z" && cleared.map(clearedState, now: now) == .rest,
+                  "v0.10.5: a cleared chat does not announce the old completion")
+            var failing = NodStateMapper()
+            _ = failing.map(try .decode(fixture(status: "running")), now: now)
+            check(failing.map(try .decode(fixture(status: "failed")), now: now) == .failed(message: "Model failed"), "v0.10.5: a failure shows before a clear")
+            let clearedFailure = try edited(fixture(status: "failed")) { $0["chatClearedAt"] = "2026-11-13T08:10:00.000Z" }
+            check(failing.map(clearedFailure, now: now) == .rest, "v0.10.5: clearing the chat drops the failure on show")
+            check(failing.map(clearedFailure, now: now) == .rest, "v0.10.5: the same clear does not reset again")
+        } catch { check(false, "v0.10.5 fixtures decode: \(error)") }
     }
 
     static func configurationChecks() throws {

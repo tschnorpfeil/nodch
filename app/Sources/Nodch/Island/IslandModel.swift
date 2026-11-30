@@ -33,6 +33,8 @@ import Observation
     /// An answer on its way: true for Approve, false for Decline.
     private(set) var answering: Bool?
     private(set) var stopping = false
+    /// A Dismiss of Nod's open question is on its way: nothing else answers it meanwhile.
+    private(set) var dismissing = false
     /// A failed Approve, Decline or Stop, shown in the card until the next try or another approval.
     var actionError: String?
     /// When the current approval or question first showed; Approve, Decline and the choices wait out
@@ -80,6 +82,8 @@ import Observation
         var took: TimeInterval?
         /// Files are dragged toward (or over) the closed island.
         var drop = IslandDropZone.none
+        /// Working: what started the work on show, so a scheduled run or a trigger carries its own sign.
+        var workKind: WorkActivity.Kind? = nil
     }
 
     @ObservationIgnored var onCompactClick: () -> Void = {}
@@ -141,7 +145,7 @@ import Observation
             return .init(approval: approval != nil, approvable: approval?.0.approvableHere ?? true, stop: activity != nil)
         }
         let field = draft.display.trimmingCharacters(in: .whitespacesAndNewlines)
-        return .init(picks: asking?.question?.multiple == true && !picked.isEmpty && field.isEmpty && !draft.sending,
+        return .init(picks: asking?.question?.multiple == true && !picked.isEmpty && field.isEmpty && !draft.sending && !dismissing,
                      answer: shownAnswer != nil)
     }
     var approval: (PendingApproval, more: Int)? {
@@ -230,9 +234,10 @@ import Observation
     /// The question (or new message) and the Nod that Return meant are taken now: a send that waits for dictation
     /// goes out only if the card still shows them (`send`).
     func submitPrompt() {
-        guard draft.acceptsSubmit,
+        guard !dismissing, draft.acceptsSubmit,
               IslandPresentation.acceptsTypedSubmit(question: asking != nil, draft: draft,
                                                     shownFor: Date().timeIntervalSince(approvalShownAt)) else { return }
+        actionError = nil
         submittedTo = store.actions
         perform(draft.submit(to: .current(question: asking?.id, files: draft.ready)))
     }
@@ -311,7 +316,7 @@ import Observation
     /// Arrow keys only move the highlight, and only while the field is empty. Return acts like a click on the
     /// highlighted choice.
     func questionKey(_ key: UInt16) -> Bool {
-        guard let question = asking?.question, !draft.sending else { return false }
+        guard let question = asking?.question, !draft.sending, !dismissing else { return false }
         if key == 125 || key == 126 {
             guard IslandPresentation.arrowsMoveChoices(field: draft.display, choices: question.choices.count) else { return false }
             highlightedChoice = IslandPresentation.nextChoice(highlightedChoice, choices: question.choices.map(\.id), down: key == 125)
@@ -325,7 +330,8 @@ import Observation
 
     /// A choice on Nod's question. On a single-choice question the click is the answer; otherwise it ticks the choice.
     func pick(_ choice: NodQuestion.Choice) {
-        guard let asked = asking, let question = asked.question, !draft.sending else { return }
+        guard let asked = asking, let question = asked.question, !draft.sending, !dismissing else { return }
+        actionError = nil
         // A card that just appeared by itself ignores clicks for a moment, like an approval.
         guard IslandPresentation.acceptsAnswer(shownFor: Date().timeIntervalSince(approvalShownAt)) else { return }
         guard question.multiple else { answer(asked, choices: [choice], withWords: false); return }
@@ -334,10 +340,44 @@ import Observation
 
     /// Sends the ticked choices of a multiple-choice question, with the words in the field if there are any.
     func sendPicks() {
-        guard let asked = asking, let question = asked.question, !picked.isEmpty else { return }
+        guard let asked = asking, let question = asked.question, !picked.isEmpty, !draft.sending, !dismissing else { return }
+        actionError = nil
         // The same guard as a single choice: a card that just (re)appeared ignores Send for a moment.
         guard IslandPresentation.acceptsAnswer(shownFor: Date().timeIntervalSince(approvalShownAt)) else { return }
         answer(asked, choices: question.choices.filter { picked.contains($0.id) }, withWords: true)
+    }
+
+    /// Dismiss on Nod's open question: one explicit click cancels it in Nod, once, never retried. Escape never comes
+    /// here; it only folds the card away. Words or files in the field stay, and then the card stays open for them.
+    func dismissQuestion() {
+        guard let asked = asking, asked.question != nil, !draft.sending, !dismissing else { return }
+        // A card that just appeared by itself ignores clicks for a moment, like the choices.
+        guard IslandPresentation.acceptsAnswer(shownFor: Date().timeIntervalSince(approvalShownAt)) else { return }
+        guard let actions = store.actions else {
+            actionError = Self.notConnected
+            announce(IslandPresentation.notSent(Self.notConnected))
+            return
+        }
+        dismissing = true
+        actionError = nil
+        submittedTo = nil
+        perform(draft.closed())
+        Task {
+            do {
+                try await actions.dismiss(question: asked)
+                // A question that arrived meanwhile keeps its own ticks, highlight and card.
+                if asking == nil || asking?.id == asked.id {
+                    picked = []
+                    highlightedChoice = nil
+                    if !draft.discardsOnEscape { onCollapse() }
+                }
+            } catch {
+                let message = "Couldn’t dismiss: " + Self.describe(error)
+                actionError = message
+                announce(IslandPresentation.notSent(message))
+            }
+            dismissing = false
+        }
     }
 
     /// One answer to Nod's question, from one click, through the draft's send lifecycle: nothing else goes out while it

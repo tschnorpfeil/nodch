@@ -17,17 +17,20 @@ public struct IslandWing: Equatable, Sendable {
     public var showsStop = false
     /// The resting notch under the pointer: the shortcut that opens the quick prompt.
     public var showsHint = false
-    /// Further pending approvals ("+2").
+    /// Further pending approvals, or further work Nod runs at the same time ("+2").
     public var more = 0
+    /// The further work includes a scheduled run or a background trigger: the badge takes the warm tint.
+    public var moreWarm = false
     /// Needs you: a chevron says the wing opens into the card.
     public var showsChevron = false
     /// Done: how long the turn took, on the trailing side, in the same "m:ss" the working counter ended on.
     public var showsTook = false
 
     public init(showsGlyph: Bool = true, showsLine: Bool = true, showsElapsed: Bool = false, showsStop: Bool = false,
-                showsHint: Bool = false, more: Int = 0, showsChevron: Bool = false, showsTook: Bool = false) {
+                showsHint: Bool = false, more: Int = 0, moreWarm: Bool = false, showsChevron: Bool = false,
+                showsTook: Bool = false) {
         self.showsGlyph = showsGlyph; self.showsLine = showsLine; self.showsElapsed = showsElapsed; self.showsStop = showsStop
-        self.showsHint = showsHint; self.more = more; self.showsChevron = showsChevron
+        self.showsHint = showsHint; self.more = more; self.moreWarm = moreWarm; self.showsChevron = showsChevron
         self.showsTook = showsTook
     }
 }
@@ -94,6 +97,15 @@ public enum IslandPresentation {
         [.working, .needsYou, .failed].contains(tone(state))
     }
 
+    /// Also ends "Answer ready" when the snapshot no longer carries the unread answer (e.g. `/clear` in Nod or
+    /// switching servers). A dropped connection keeps it as long as the store still holds that answer.
+    public static func endsAnswerReady(_ state: IslandState, answer: NodAnswer?, kept: String?) -> Bool {
+        if endsAnswerReady(state) { return true }
+        guard let answer else { return true }
+        if let kept, answer.id != kept { return true }
+        return false
+    }
+
     /// The UserDefaults key that remembers the login offer was shown and answered, either way.
     public static let loginOfferedKey = "nodch.loginOffered"
 
@@ -138,7 +150,7 @@ public enum IslandPresentation {
         case .offline: return "Nod isn’t connected"
         case .rest: return ""
         case .working(let activity):
-            let parts = [activity.step, activity.site].compactMap(nonEmpty)
+            let parts = [plainStep(activity), activity.site].compactMap(nonEmpty)
             if !parts.isEmpty { return parts.joined(separator: " · ") }
             if let title = nonEmpty(activity.title) { return title }
             switch activity.doing {
@@ -158,9 +170,34 @@ public enum IslandPresentation {
     /// the step, or what Nod is doing, never the title again. The site has its own row.
     public static func workingCard(_ activity: WorkActivity) -> (title: String, step: String?) {
         let doing = switch activity.doing { case .queued: "Queued…"; case .model: "Thinking…"; case .tool: "Working…" }
-        let step = nonEmpty(activity.step)
+        let step = plainStep(activity)
         guard let title = nonEmpty(activity.title) else { return (step ?? doing, nil) }
         return (title, step ?? doing)
+    }
+
+    /// The working card's header for what started the work.
+    public static func workingHeading(_ kind: WorkActivity.Kind) -> String {
+        switch kind {
+        case .schedule: "Scheduled"
+        case .trigger: "Trigger"
+        case .chat, .task: "Working"
+        }
+    }
+
+    /// One row of "Also running": the title (or the step, or what Nod is doing) and a line with the kind and the step
+    /// or site. The step never shows twice.
+    public static func parallelSummary(_ item: WorkActivity.ParallelWork) -> (title: String, subtitle: String) {
+        let plainStep = nonEmpty(item.step.map(MarkdownPlain.line))
+        let doing = item.doing == .queued ? "Queued…" : item.doing == .tool ? "Working…" : "Thinking…"
+        let kindLabel = switch item.kind { case .schedule: "Scheduled"; case .trigger: "Trigger"; case .task: "Task"; case .chat: "Chat" }
+        let title = nonEmpty(item.title)
+        let detail = title != nil ? (plainStep ?? nonEmpty(item.site) ?? doing) : nonEmpty(item.site)
+        return (title ?? plainStep ?? doing, [kindLabel, detail].compactMap { $0 }.joined(separator: " · "))
+    }
+
+    /// Nod may write the step in Markdown; the wing and the card show it as plain text. Nil when nothing is left.
+    private static func plainStep(_ activity: WorkActivity) -> String? {
+        nonEmpty(activity.step.map(MarkdownPlain.line))
     }
 
     /// The answer the prompt shows above its field: an open question always, otherwise a recent answer.
@@ -243,7 +280,10 @@ public enum IslandPresentation {
             return notch ? IslandWing(showsLine: false) : nil
         // Unobtrusive: just the sign; the words come on hover.
         case .offline: return IslandWing(showsLine: hovering)
-        case .working: return IslandWing(showsElapsed: true, showsStop: true)
+        case .working:
+            guard case .working(let activity) = state else { return IslandWing(showsElapsed: true, showsStop: true) }
+            return IslandWing(showsElapsed: true, showsStop: true, more: activity.alsoRunning.count,
+                              moreWarm: activity.hasBackgroundOther)
         case .needsYou:
             if case .needsYou(_, let more) = state { return IslandWing(more: max(0, more), showsChevron: more <= 0) }
             if case .asks = state { return IslandWing(showsChevron: true) }
@@ -355,7 +395,7 @@ public enum IslandPresentation {
     // MARK: Where "Open Nod" goes
 
     /// A page of Nod's own window that matches what the card shows. Nod has no links to one message, approval or task:
-    /// these are the pages that exist (Nod 915e4f1 and d350d43), nothing more specific is made up.
+    /// these are the pages that exist (Nod v0.10.5 (407cc05)), nothing more specific is made up.
     public enum NodPage: Equatable, Sendable {
         /// The main conversation: pending approvals and questions, results and follow-ups.
         case chat
@@ -372,7 +412,8 @@ public enum IslandPresentation {
         if case .needsYou = state { return .chat }
         if prompt, answerShown { return .chat }
         switch state {
-        case .working(let activity): return activity.taskID == nil ? .chat : .tasks
+        case .working(let activity):
+            return activity.taskID != nil || activity.scheduleID != nil || !activity.alsoRunning.isEmpty ? .tasks : .chat
         case .asks, .done: return .chat
         case .offline, .rest, .failed, .needsYou: return nil
         }

@@ -66,7 +66,10 @@ struct IslandPanelView: View {
     }
 
     private var heading: String {
-        model.showsPrompt ? "Ask Nod" : IslandPresentation.heading(model.tone)
+        if !model.showsPrompt, model.tone == .working {
+            return model.activity.map { IslandPresentation.workingHeading($0.kind) } ?? "Working"
+        }
+        return model.showsPrompt ? "Ask Nod" : IslandPresentation.heading(model.tone)
     }
 
     /// Beside the housing: the state on the left, the count or time on the right. A click on it folds the card away.
@@ -75,11 +78,11 @@ struct IslandPanelView: View {
             // The words when they fit beside the housing, the sign alone when they do not: never a cut word.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
-                    IslandGlyph(tone: model.tone, size: 13, pulses: false)
+                    IslandGlyph(tone: model.tone, size: 13, pulses: false, workKind: model.activity?.kind)
                     Text(heading).font(IslandStyle.line).foregroundStyle(IslandStyle.white(IslandStyle.primary))
                         .fixedSize()
                 }
-                IslandGlyph(tone: model.tone, size: 13, pulses: false)
+                IslandGlyph(tone: model.tone, size: 13, pulses: false, workKind: model.activity?.kind)
             }
             .padding(.leading, IslandStyle.padding)
             .padding(.trailing, 6)
@@ -103,7 +106,12 @@ struct IslandPanelView: View {
         if !model.showsPrompt, let (_, more) = model.approval, more > 0 {
             IslandMoreBadge(more: more)
         } else if !model.showsPrompt, let activity = model.activity {
-            IslandElapsed(since: activity.since).font(IslandStyle.line).foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+            HStack(spacing: 6) {
+                if !activity.alsoRunning.isEmpty {
+                    IslandMoreBadge(more: activity.alsoRunning.count, warm: activity.hasBackgroundOther, running: true)
+                }
+                IslandElapsed(since: activity.since).font(IslandStyle.line).foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+            }
         } else if model.showsPrompt, let hotkey = model.hotkey {
             Text(hotkey).font(Font(IslandMetrics.hintFont as CTFont)).foregroundStyle(IslandStyle.white(IslandStyle.tertiary))
         }
@@ -112,7 +120,7 @@ struct IslandPanelView: View {
     /// Below the menu bar the card carries its own header.
     private var header: some View {
         HStack(spacing: 8) {
-            IslandGlyph(tone: model.tone, size: 14, pulses: false)
+            IslandGlyph(tone: model.tone, size: 14, pulses: false, workKind: model.activity?.kind)
             Text(heading).font(IslandStyle.line).foregroundStyle(IslandStyle.white(IslandStyle.primary))
             Spacer(minLength: 0)
             rowTrailing
@@ -446,6 +454,7 @@ struct IslandAnswer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let work = answer.work { IslandWorkLabel(work: work) }
             IslandScrollingArea(maxHeight: max(80, min(300, model.layout.maxContent - 190))) {
                 IslandMarkdown(text: answer.text)
                     .contextMenu { Button("Copy answer") { model.copyAnswer() } }
@@ -454,10 +463,12 @@ struct IslandAnswer: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(question.choices) { choice in choiceButton(choice, multiple: question.multiple) }
                 }
-                .disabled(model.draft.sending || model.answerGuarded)
+                .disabled(model.draft.sending || model.dismissing || model.answerGuarded)
                 .opacity(model.answerGuarded ? 0.55 : 1)
+                if let error = model.actionError { IslandErrorLine(text: error) }
                 if question.multiple {
                     HStack {
+                        dismissButton
                         Spacer(minLength: 0)
                         Button { model.sendPicks() } label: {
                             HStack(spacing: 6) {
@@ -466,13 +477,34 @@ struct IslandAnswer: View {
                             }
                         }
                         .buttonStyle(IslandButtonStyle(prominent: true))
-                        .disabled(model.picked.isEmpty || model.draft.sending || model.answerGuarded)
+                        .disabled(model.picked.isEmpty || model.draft.sending || model.dismissing || model.answerGuarded)
                         .accessibilityHint("Option-Return, when the field is empty")
+                    }
+                } else {
+                    HStack {
+                        Spacer(minLength: 0)
+                        dismissButton
                     }
                 }
             }
         }
         .id(answer.id)
+        .animation(IslandStyle.fade, value: model.actionError)
+    }
+
+    /// Cancels the question in Nod with one explicit click. Escape never does this; it only folds the card away.
+    private var dismissButton: some View {
+        Button { model.dismissQuestion() } label: {
+            HStack(spacing: 6) {
+                if model.dismissing { ProgressView().controlSize(.mini) }
+                Text("Dismiss")
+            }
+        }
+        .buttonStyle(IslandButtonStyle())
+        .disabled(model.draft.sending || model.dismissing || model.answerGuarded)
+        .help("Dismiss the question in Nod")
+        .accessibilityLabel("Dismiss question")
+        .accessibilityHint("Cancels this question in Nod")
     }
 
     private func choiceButton(_ choice: NodQuestion.Choice, multiple: Bool) -> some View {
@@ -493,15 +525,8 @@ struct IslandAnswer: View {
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 11).padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: IslandStyle.wellRadius, style: .continuous)
-                .fill(ticked ? IslandStyle.accent.opacity(0.22) : IslandStyle.white(0.1)))
-            .overlay(RoundedRectangle(cornerRadius: IslandStyle.wellRadius, style: .continuous)
-                .stroke(highlighted ? IslandStyle.accent : .clear, lineWidth: 2))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandChoiceButtonStyle(ticked: ticked, highlighted: highlighted))
         .accessibilityLabel(choice.label)
         .accessibilityAddTraits(ticked ? .isSelected : [])
     }
@@ -717,9 +742,19 @@ struct IslandStatusCard: View {
         let card = activity.map(IslandPresentation.workingCard) ?? (title: "Working…", step: nil)
         let scope = activity?.stopScope ?? .thread
         return VStack(alignment: .leading, spacing: IslandStyle.gap) {
-            Text(card.title)
-                .font(IslandStyle.title).foregroundStyle(IslandStyle.white(IslandStyle.primary))
-                .fixedSize(horizontal: false, vertical: true)
+            // The header already says "Scheduled" or "Trigger" with a tinted spinner; only a task needs an eyebrow.
+            if let kind = activity?.kind, kind == .task {
+                VStack(alignment: .leading, spacing: 4) {
+                    kindEyebrow(kind)
+                    Text(card.title)
+                        .font(IslandStyle.title).foregroundStyle(IslandStyle.white(IslandStyle.primary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(card.title)
+                    .font(IslandStyle.title).foregroundStyle(IslandStyle.white(IslandStyle.primary))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             let site = activity?.site.flatMap { $0.isEmpty ? nil : $0 }
             if card.step != nil || site != nil { VStack(alignment: .leading, spacing: 7) {
                 // The header's sign already spins; the step gets a quiet arrow, not a second spinner.
@@ -736,6 +771,8 @@ struct IslandStatusCard: View {
                     }
                 }
             } }
+            if let recent = activity?.recent, !recent.isEmpty { trail(Array(recent.prefix(4))) }
+            if let others = activity?.alsoRunning, !others.isEmpty { alsoRunning(others) }
             if let error = model.actionError { IslandErrorLine(text: error) }
             HStack(spacing: IslandStyle.buttonGap) {
                 IslandOpenButton(model: model)
@@ -753,6 +790,86 @@ struct IslandStatusCard: View {
                 .help("\(IslandPresentation.stopName(scope)) (⌘.)")
                 .accessibilityLabel(IslandPresentation.stopName(scope))
                 .accessibilityHint("Command-Period")
+            }
+        }
+    }
+
+    /// What started the work on show, above its title: a scheduled run, a trigger or a task.
+    private func kindEyebrow(_ kind: WorkActivity.Kind) -> some View {
+        let label = switch kind { case .schedule: "Scheduled"; case .trigger: "Trigger"; case .task, .chat: "Task" }
+        return HStack(spacing: 5) {
+            Image(systemName: IslandWorkKind.symbol(kind)).font(.system(size: 10, weight: .semibold))
+                .accessibilityHidden(true)
+            Text(label)
+        }
+        .font(IslandStyle.caption.weight(.semibold))
+        .foregroundStyle(IslandWorkKind.tint(kind))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The most other pieces of work the card lists; the rest are only counted.
+    private static let alsoRunningLimit = 5
+
+    /// Other work Nod runs at the same time, one quiet row each. Nothing here can be stopped or switched to: the card
+    /// stays on the work on show, and Nod's own window has the rest.
+    private func alsoRunning(_ others: [WorkActivity.ParallelWork]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Rectangle().fill(IslandStyle.white(0.1)).frame(height: 1)
+                .accessibilityHidden(true)
+            Text("Also running (\(others.count))")
+                .font(IslandStyle.caption.weight(.semibold))
+                .foregroundStyle(IslandStyle.white(IslandStyle.tertiary))
+                .accessibilityAddTraits(.isHeader)
+            ForEach(others.prefix(Self.alsoRunningLimit)) { item in
+                let summary = IslandPresentation.parallelSummary(item)
+                HStack(spacing: 8) {
+                    Image(systemName: IslandWorkKind.symbol(item.kind)).font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(IslandWorkKind.tint(item.kind))
+                        .frame(width: 14, height: 14)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(summary.title).font(IslandStyle.small.weight(.medium))
+                            .foregroundStyle(IslandStyle.white(IslandStyle.primary - 0.1))
+                            .lineLimit(1).truncationMode(.tail)
+                        Text(summary.subtitle).font(IslandStyle.caption)
+                            .foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+                            .lineLimit(1).truncationMode(.tail)
+                    }
+                    Spacer(minLength: 6)
+                    IslandElapsed(since: item.since).font(IslandStyle.caption)
+                        .foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+                }
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(IslandStyle.white(0.06)))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(summary.title + ", " + summary.subtitle + ", running for "
+                                    + IslandPresentation.elapsed(Date().timeIntervalSince(item.since)))
+            }
+            if others.count > Self.alsoRunningLimit {
+                Text("+\(others.count - Self.alsoRunningLimit) more in Nod")
+                    .font(IslandStyle.caption).foregroundStyle(IslandStyle.white(IslandStyle.tertiary))
+            }
+        }
+    }
+
+    /// Steps Nod already finished, newest first (as Nod sends them), quieter than the live step above them.
+    private func trail(_ steps: [WorkActivity.RecentStep]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(steps) { step in
+                let summary = MarkdownPlain.line(step.summary)
+                let site = step.site.flatMap { $0.isEmpty ? nil : $0 }
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(IslandStyle.white(IslandStyle.tertiary))
+                        .frame(width: 14, height: 12).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 3 }
+                    let summaryText = Text(summary).foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+                    (site.map {
+                        Text("\(summaryText)\(Text(" · \($0)").foregroundStyle(IslandStyle.white(IslandStyle.tertiary)))")
+                    } ?? summaryText)
+                        .font(IslandStyle.caption)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Done: " + summary + (site.map { ", \($0)" } ?? ""))
             }
         }
     }
@@ -813,11 +930,11 @@ struct IslandApprovalCard: View {
             IslandButtonRow(lead: true) {
                 if approval.approvableHere {
                     IslandOpenButton(model: model)
-                    decision("Decline", approved: false)
+                    decision(declineTitle, approved: false)
                     decision("Approve", approved: true)
                 } else {
                     IslandOpenButton(model: model, prominent: true, title: IslandPresentation.reviewInNod)
-                    decision("Decline", approved: false)
+                    decision(declineTitle, approved: false)
                 }
             }
             if more > 0 {
@@ -834,6 +951,11 @@ struct IslandApprovalCard: View {
         .onChange(of: approval.id) { model.startAnswerGuard() }
     }
 
+    /// Nod's own words for declining, when it sent them.
+    private var declineTitle: String {
+        approval.declineLabel.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? "Decline"
+    }
+
     /// Title, question, fields and body scroll together in what the display leaves after the button row and the key
     /// line (26 pt of the reserve), so the decision stays reachable however long Nod's text is.
     private var detailsMax: CGFloat {
@@ -843,6 +965,7 @@ struct IslandApprovalCard: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: IslandStyle.gap) {
             VStack(alignment: .leading, spacing: 4) {
+                if let work = approval.work { IslandWorkLabel(work: work).padding(.bottom, 2) }
                 if !approval.app.isEmpty {
                     Text(approval.app.uppercased())
                         .font(IslandStyle.caption.weight(.semibold)).tracking(0.6)
@@ -900,7 +1023,7 @@ struct IslandApprovalCard: View {
         .buttonStyle(IslandButtonStyle(prominent: approved))
         // Dimmed while the click guard holds, so an early click is visibly not taken.
         .disabled(busy != nil || model.answerGuarded)
-        .accessibilityLabel(approved ? "Approve: \(approval.title)" : "Decline: \(approval.title)")
+        .accessibilityLabel(approved ? "Approve: \(approval.title)" : "\(declineTitle): \(approval.title)")
         .accessibilityHint(approved ? "Option-Return" : "Option-Delete")
     }
 }
@@ -990,6 +1113,21 @@ struct IslandScrollingText: View {
     }
 }
 
+/// The task or scheduled run a message belongs to: one quiet line above it.
+struct IslandWorkLabel: View {
+    let work: NodWork
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: work.kind == .schedule ? "clock" : "checklist").font(.system(size: 10, weight: .semibold))
+            Text(work.title).lineLimit(1).truncationMode(.tail)
+        }
+        .font(IslandStyle.caption).foregroundStyle(IslandStyle.white(IslandStyle.secondary))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(work.kind == .schedule ? "Scheduled: \(work.title)" : "Task: \(work.title)")
+    }
+}
+
 struct IslandErrorLine: View {
     let text: String
 
@@ -1034,19 +1172,46 @@ struct IslandOpenButton: View {
 /// Capsule buttons that read on black: quiet, or the one primary action with white text on blue.
 struct IslandButtonStyle: ButtonStyle {
     var prominent = false
-    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        IslandCapsuleButton(label: configuration.label, prominent: prominent, isPressed: configuration.isPressed)
+    }
+}
+
+// Adapted from Pippa: app/Sources/Pippa/Views/IslandStyles.swift (hover feedback)
+/// The capsule itself, with subtle hover feedback while enabled; without motion under Reduce Motion.
+private struct IslandCapsuleButton<Label: View>: View {
+    let label: Label
+    let prominent: Bool
+    let isPressed: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Without Xcode there is no SwiftUI macro plugin: `@State` is spelled out.
+    private let hoverState = State(initialValue: false)
+    private var hovering: Bool { hoverState.wrappedValue && isEnabled }
+
+    private var fill: Color {
+        if prominent {
+            return isPressed ? IslandStyle.accentFill.opacity(0.8)
+                : hovering ? IslandStyle.accentFill.mix(with: .white, by: 0.12) : IslandStyle.accentFill
+        }
+        return IslandStyle.white(isPressed ? 0.24 : hovering ? 0.19 : 0.14)
+    }
+
+    var body: some View {
+        label
             .font(IslandStyle.detail)
             .lineLimit(1)
             .foregroundStyle(prominent ? Color.white : IslandStyle.white(IslandStyle.primary))
             .padding(.horizontal, 13)
             .frame(height: IslandStyle.controlHeight)
-            .background(Capsule().fill(prominent ? IslandStyle.accentFill.opacity(configuration.isPressed ? 0.8 : 1)
-                                                 : IslandStyle.white(configuration.isPressed ? 0.24 : 0.14)))
+            .background(Capsule().fill(fill)
+                .shadow(color: .black.opacity(prominent && hovering && !isPressed ? 0.35 : 0), radius: 3, y: 1))
             .contentShape(Capsule())
             .opacity(isEnabled ? 1 : 0.55)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isPressed)
+            .onHover { hoverState.wrappedValue = $0 }
             .fixedSize()
     }
 }

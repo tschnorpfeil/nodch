@@ -104,7 +104,10 @@ final class IslandController {
     func showHotkey(_ status: HotkeyStatus) { model.hotkey = status.inEffect?.display }
 
     private func observe() {
-        withObservationTracking { _ = model.store.state } onChange: { [weak self] in
+        withObservationTracking {
+            _ = model.store.state
+            _ = model.store.answer
+        } onChange: { [weak self] in
             Task { @MainActor in
                 self?.stateChanged()
                 self?.observe()
@@ -129,10 +132,15 @@ final class IslandController {
             model.answerReady = true
             model.keptAnswerID = model.store.answer?.id
             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-        } else if model.answerReady, IslandPresentation.endsAnswerReady(new) {
-            // New work, a question, an approval or a failure takes the island; the unread answer still opens with the
-            // prompt. A dropped connection (offline) does not: once back, the island says "Answer ready" again.
+        } else if model.answerReady,
+                  IslandPresentation.endsAnswerReady(new, answer: model.store.answer, kept: model.keptAnswerID) {
+            // New work, a question, an approval, a failure, or a cleared/replaced chat ends "Answer ready".
+            // A dropped connection (offline) keeps it while the answer stays: once back, the island says "Answer ready" again.
             model.answerReady = false
+        }
+        if model.keptAnswerID != nil,
+           model.store.answer == nil || model.store.answer?.id != model.keptAnswerID {
+            model.keptAnswerID = nil
         }
         if let text = IslandPresentation.announcement(from: old, to: new, answerArrived: arrived, shortcut: model.hotkey) {
             model.announce(text)
@@ -180,15 +188,13 @@ final class IslandController {
         if presenter.isIdle, !model.isOpen, let placement = Self.placement(), placement != presenter.placement {
             presenter.place(placement, compact: Self.compact(model, placement))
         }
-        guard let placement = presenter.placement else { return }
-        let compact = Self.compact(model, placement)
-        Self.apply(compact, to: model, placement: placement)
-        presenter.setCompact(compact)
+        guard presenter.placement != nil else { return }
+        refreshElapsed()
         // The elapsed time grows a digit now and then: measure again every second while Nod works.
         if model.tone == .working {
             if ticker == nil {
                 ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.refresh() }
+                    MainActor.assumeIsolated { self?.refreshElapsed() }
                 }
             }
         } else {
@@ -197,11 +203,22 @@ final class IslandController {
         }
     }
 
+    /// Re-measures the compact wing on the current display without querying `NSScreen.screens`.
+    private func refreshElapsed() {
+        guard let placement = presenter.placement else { return }
+        let compact = Self.compact(model, placement)
+        Self.apply(compact, to: model, placement: placement)
+        presenter.setCompact(compact)
+    }
+
     /// The wing's two sides for the current state, or nil for rest.
     static func compact(_ model: IslandModel, _ placement: IslandPlacement, now: Date = Date()) -> (leading: CGFloat, trailing: CGFloat)? {
         guard let wing = model.wing(notch: placement.isNotch) else { return nil }
         let elapsed = model.activity.map { now.timeIntervalSince($0.since) }
-        return IslandMetrics.wing(wing, line: model.wingLine, elapsed: elapsed, took: IslandPresentation.took(model.state), hint: model.hotkey ?? "", notch: placement.isNotch)
+        let drop = model.isOpen ? IslandDropZone.none : model.dropZone
+        let showsWorkKind = IslandCompactView.showsWorkKind(tone: model.tone, kind: model.activity?.kind, drop: drop, wing: wing)
+        return IslandMetrics.wing(wing, line: model.wingLine, elapsed: elapsed, took: IslandPresentation.took(model.state),
+                                  hint: model.hotkey ?? "", notch: placement.isNotch, showsWorkKind: showsWorkKind)
     }
 
     /// The content the wing shows and its sides after the geometry clamped them. A wing going back to rest keeps its
@@ -211,7 +228,8 @@ final class IslandController {
         let drop = model.isOpen ? IslandDropZone.none : model.dropZone
         let activity = model.activity
         let shown = IslandModel.Shown(tone: model.tone, wing: wing, line: model.wingLine, since: activity?.since,
-                                     stopScope: activity?.stopScope, took: IslandPresentation.took(model.state), drop: drop)
+                                     stopScope: activity?.stopScope, took: IslandPresentation.took(model.state), drop: drop,
+                                     workKind: activity?.kind)
         if shown != model.shown { model.shown = shown }
         let rect = IslandGeometry.compact(placement, leading: compact.leading, trailing: compact.trailing)
         var layout = model.layout
@@ -336,10 +354,9 @@ final class IslandController {
 
     /// A file drag in another app: near the top of the island's display the closed island grows into a drop tray.
     private func followDrag(_ type: NSEvent.EventType) {
-        let board = NSPasteboard(name: .drag)
         switch type {
         case .leftMouseDown:
-            dragStart = board.changeCount
+            dragStart = NSPasteboard(name: .drag).changeCount
         case .leftMouseUp where model.dropZone != .none:
             // The drop reaches the island after this event: a zone that got nothing goes away once it would have.
             dragEnd?.cancel()
@@ -349,11 +366,13 @@ final class IslandController {
                 setDropZone(.none)
             }
         case .leftMouseDragged:
+            guard !model.isOpen || openCause == .dropTray, model.dropZone != .over else { return }
+            let board = NSPasteboard(name: .drag)
             guard board.changeCount != dragStart, DropReader.carriesFiles(board) else { return }
             if model.dropZone == .none, !model.isOpen, presenter.isIdle, let placement = Self.placement(), placement != presenter.placement {
                 presenter.place(placement, compact: Self.compact(model, placement))
             }
-            guard let placement = presenter.placement, model.dropZone != .over else { return }
+            guard let placement = presenter.placement else { return }
             let pointer = NSEvent.mouseLocation
             // The open tray reaches further down than the zone that opened it: it stays while the pointer is close to
             // it, so its edge does not fold it away under the pointer.

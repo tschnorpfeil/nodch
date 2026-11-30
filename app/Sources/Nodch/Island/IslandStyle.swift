@@ -90,6 +90,8 @@ enum IslandMetrics {
     static let pillInner: CGFloat = 5
     static let stop: CGFloat = 20
     static let chevron: CGFloat = 12
+    /// The small sign beside the spinner for a scheduled run or a trigger (an 11 pt symbol).
+    static let workKind: CGFloat = 12
 
     static func width(_ text: String, font: NSFont = lineFont) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
@@ -101,11 +103,13 @@ enum IslandMetrics {
     }
 
     /// Widths of the leading and trailing part of the wing, before the geometry clamps them.
-    static func wing(_ wing: IslandWing, line: String, elapsed: TimeInterval?, took: TimeInterval? = nil, hint: String, notch: Bool) -> (leading: CGFloat, trailing: CGFloat) {
+    static func wing(_ wing: IslandWing, line: String, elapsed: TimeInterval?, took: TimeInterval? = nil, hint: String, notch: Bool,
+                     showsWorkKind: Bool = false) -> (leading: CGFloat, trailing: CGFloat) {
         let inner = notch ? Self.inner : pillInner
         var leading: CGFloat = 0
         if wing.showsGlyph || wing.showsLine {
             leading = inset + (wing.showsGlyph ? glyph : 0)
+            if wing.showsGlyph, showsWorkKind { leading += glyphGap + workKind }
             if wing.showsLine, !line.isEmpty { leading += (wing.showsGlyph ? glyphGap : 0) + width(line) }
             leading += inner
         }
@@ -120,5 +124,49 @@ enum IslandMetrics {
         // Under the menu bar the pill is one shape: an empty side still needs its inset.
         if !notch, trailing == 0, leading > 0 { return (leading + inset - inner, 0) }
         return (leading, trailing)
+    }
+}
+
+// Adapted from Pippa: app/Sources/Pippa/Views/IslandStyles.swift
+/// Interactive choice row on the island: subtle hover and press feedback, accented when ticked, and a border when highlighted.
+struct IslandChoiceButtonStyle: ButtonStyle {
+    var ticked = false
+    var highlighted = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        IslandChoiceRow(label: configuration.label, ticked: ticked, highlighted: highlighted, isPressed: configuration.isPressed)
+    }
+}
+
+private struct IslandChoiceRow<Label: View>: View {
+    let label: Label
+    let ticked: Bool
+    let highlighted: Bool
+    let isPressed: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Without Xcode there is no SwiftUI macro plugin: `@State` is spelled out.
+    private let hoverState = State(initialValue: false)
+    private var hovering: Bool { hoverState.wrappedValue && isEnabled }
+
+    private var fill: Color {
+        if ticked {
+            return IslandStyle.accent.opacity(isPressed ? 0.30 : hovering ? 0.27 : 0.22)
+        }
+        return IslandStyle.white(isPressed ? 0.22 : hovering ? 0.16 : 0.1)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: IslandStyle.wellRadius, style: .continuous)
+        label
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(fill))
+            .overlay(shape.stroke(highlighted ? IslandStyle.accent : .clear, lineWidth: 2))
+            .contentShape(shape)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isPressed)
+            .onHover { hoverState.wrappedValue = $0 }
     }
 }

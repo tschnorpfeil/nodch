@@ -71,3 +71,12 @@ Only item 3: `IslandState.done(summary:took:)`, mapped from `finishedAt - create
 
 1. Measure real `step` counts per turn against a running Nod (gates item 1).
 2. Update-check toggle (item 4), with the Privacy wording.
+
+## Update — 2026-11-30 (Nod v0.10.5)
+
+Nod `v0.10.5` (`407cc05`) changed the two server constraints behind deferring items 1 and 2:
+
+1. **Step trail (`activity.recent`):** Nod's `GET /api/state` `Activity` payload now carries up to four finished steps (`recent: [{ id, summary, site }]`) directly from the server, so nodch no longer has to guess or remember steps between fetches. The open working card now renders those finished steps quietly under the live step.
+2. **Parallel and background work (`activity[]`, `scheduleId`, `background`):** Nod now runs durable parallel tasks and live scheduled runs concurrently in `activity[]`. Because `.working` and `.needsYou` never share the trailing wing at the same time, `.working` now shows a `+N` badge (tinted warm when a scheduled run or trigger is among the parallel items), tints the spinner and adds a subtle clock/bolt cue when a scheduled run or trigger is in front, and lists the remaining running items quietly in the open working card.
+
+Item 4 (opt-in update check) remains deferred for its own plan.

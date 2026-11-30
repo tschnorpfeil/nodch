@@ -3,10 +3,16 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cache="${TMPDIR:-/tmp}/nodch-contract"
 nod="$cache/nod"
-revision=915e4f1f0f5ee6e3af422bcc2814dc4c6a851cc1
+revision=407cc0526bb99612d37700005ec452c76009edb6 # nod-v0.10.5
+# Nod declares engines.node >=24.21.0 at this revision.
+node_version=$(node -v 2>/dev/null || true)
+if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 24 || (a === 24 && b >= 21) ? 0 : 1)' 2>/dev/null; then
+  echo "Nod needs Node >=24.21 on PATH; found ${node_version:-none}." >&2; exit 1
+fi
 mkdir -p "$cache"
 if [[ ! -d "$nod/.git" ]]; then git clone https://github.com/n8n-io/nod.git "$nod"; fi
 if [[ -n $(git -C "$nod" status --porcelain) ]]; then echo 'Refusing to use a modified Nod checkout.' >&2; exit 1; fi
+if ! git -C "$nod" cat-file -e "$revision^{commit}" 2>/dev/null; then git -C "$nod" fetch origin "$revision"; fi
 git -C "$nod" checkout --detach "$revision"
 (cd "$nod" && CI=true npm_config_cache="$cache/npm" npx -y pnpm@10.34.5 install --frozen-lockfile --store-dir "$cache/pnpm-store")
 run=$(mktemp -d "$cache/run.XXXXXX")
