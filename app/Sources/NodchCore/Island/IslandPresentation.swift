@@ -395,7 +395,7 @@ public enum IslandPresentation {
     // MARK: Where "Open Nod" goes
 
     /// A page of Nod's own window that matches what the card shows. Nod has no links to one message, approval or task:
-    /// these are the pages that exist (Nod v0.10.5 (407cc05)), nothing more specific is made up.
+    /// these are the pages that exist (Nod v0.10.8 (c377119)), nothing more specific is made up.
     public enum NodPage: Equatable, Sendable {
         /// The main conversation: pending approvals and questions, results and follow-ups.
         case chat

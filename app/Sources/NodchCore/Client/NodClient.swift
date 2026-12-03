@@ -70,7 +70,7 @@ public final class NodClient: Sendable {
         let file = dropped.resolvingSymlinksInPath()
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-        // Nod v0.10.5 (407cc05): src/shared/files.ts and src/server/artifacts.ts.
+        // Nod v0.10.8 (c377119): src/shared/files.ts and src/server/artifacts.ts.
         let limit = 90 * 1024 * 1024
         let sizeError = NodClientError.invalidInput("Choose a file between 1 byte and 90 MiB to upload.")
         let bytes: Data
@@ -119,7 +119,7 @@ public final class NodClient: Sendable {
     }
 
     /// Answers Nod's open question as Nod's web app does (src/web/components/answer-choices.tsx `answer()`): the picked
-    /// labels in question order, then the person's trimmed words on the next line. Nod v0.10.5 (407cc05)
+    /// labels in question order, then the person's trimmed words on the next line. Nod v0.10.8 (c377119)
     /// src/server/thread.ts checks that text against `choiceAnswerText`, and allows one pick without own words unless the
     /// question is multiple. Picks without own words on an open card interaction go to
     /// `POST /api/interactions/:id/select` instead (src/server/app.ts), which writes the same answer on Nod's side.
@@ -179,7 +179,7 @@ public final class NodClient: Sendable {
         _ = try await perform(request)
     }
 
-    /// Nod v0.10.5 (407cc05) src/shared/answer-choices.ts `choiceAnswerText`.
+    /// Nod v0.10.8 (c377119) src/shared/answer-choices.ts `choiceAnswerText`.
     static func choiceAnswerText(_ choices: [NodQuestion.Choice]) -> String {
         choices.map { choice in
             let label = choice.label.trimmingCharacters(in: .whitespacesAndNewlines)

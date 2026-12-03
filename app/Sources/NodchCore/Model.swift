@@ -65,7 +65,7 @@ public struct WorkActivity: Equatable, Sendable {
     public var stopScope: StopScope { taskID.map(StopScope.task) ?? .thread }
 }
 
-/// What a Stop click asks Nod to end. Nod v0.10.5 (407cc05): `POST /api/tasks/:id/stop` (src/server/tasks.ts) ends one task;
+/// What a Stop click asks Nod to end. Nod v0.10.8 (c377119): `POST /api/tasks/:id/stop` (src/server/tasks.ts) ends one task;
 /// `POST /api/thread/stop` (src/server/app.ts) ends everything the thread runs. A failed task stop never becomes a
 /// thread stop.
 public enum StopScope: Equatable, Sendable {
@@ -163,11 +163,15 @@ public struct NodAnswer: Equatable, Sendable, Identifiable {
     public var work: NodWork?
     /// Nod shows this answer with a rich card (`Message.presentation`); only Nod's window shows all of it.
     public var hasRichCard: Bool
+    /// The card's title as plain text, when Nod sent the card beside its own text (e.g. an `ask_user` question with
+    /// items to pick from). Nil when the card has no usable title, or when `text` is nodch's summary of a card without
+    /// text: that summary already starts with the title.
+    public var cardTitle: String?
 
     public init(id: String, text: String, at: Date, question: NodQuestion? = nil, work: NodWork? = nil,
-                hasRichCard: Bool = false) {
+                hasRichCard: Bool = false, cardTitle: String? = nil) {
         self.id = id; self.text = text; self.at = at; self.question = question; self.work = work
-        self.hasRichCard = hasRichCard
+        self.hasRichCard = hasRichCard; self.cardTitle = cardTitle
     }
 }
 
