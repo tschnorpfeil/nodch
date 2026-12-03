@@ -214,6 +214,10 @@ import NodchCore
                 _ = quiet.map(try state([chat, ("run", "running", source, "00", nil)], messages: [chatText]), now: now)
                 check(quiet.map(try state([chat, ("run", "succeeded", source, "00", "07")], messages: [chatText]), now: now) == .rest,
                       "turns: a quiet \(source) run without a message stays at rest")
+                var keepsFailure = mapper
+                check(keepsFailure.map(try state([chat, task("failed", "07"), ("run", "succeeded", source, "08", "09")], messages: [chatText]),
+                                       now: now) == .failed(message: "Task task broke"),
+                      "turns: a quiet \(source) run does not drop an active failure")
             }
             var brief = NodStateMapper(doneDuration: 2)
             _ = brief.map(try state([chat, ("run", "running", "schedule", "00", nil)], messages: [chatText]), now: now)

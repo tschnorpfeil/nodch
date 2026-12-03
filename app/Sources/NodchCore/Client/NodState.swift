@@ -186,9 +186,8 @@ public struct NodStateMapper: Sendable {
                 }
             }
             let failed = changed(to: "failed").filter { $0.source != "event" }
-            let succeeded = changed(to: "succeeded")
-            // A quiet scheduled or event run (Nod's NO_REPLY) ends without anything to show.
-            let announced = succeeded.filter { turn in
+            // A quiet scheduled or event run (Nod's NO_REPLY) ends without anything to show and never drops a failure.
+            let announced = changed(to: "succeeded").filter { turn in
                 !((turn.source == "schedule" || turn.source == "event") && Self.lastShown(state, turn: turn.id) == nil)
             }
             if let turn = Self.lastEnded(failed) {
@@ -198,7 +197,7 @@ public struct NodStateMapper: Sendable {
                 doneSummary = Self.lastShown(state, turn: turn.id).flatMap(Self.shownText)
                 doneTook = Self.took(turn)
                 failedTurn = nil
-            } else if !succeeded.isEmpty || !changed(to: "cancelled").isEmpty {
+            } else if !changed(to: "cancelled").filter({ $0.source != "event" }).isEmpty {
                 failedTurn = nil
             }
         }
@@ -276,7 +275,8 @@ public struct NodStateMapper: Sendable {
     /// The turn that ended last: `finishedAt` (else `createdAt`), then `createdAt`, then the id break ties.
     private static func lastEnded(_ turns: [NodState.Turn]) -> NodState.Turn? {
         let keyed = turns.map { turn in
-            (turn: turn, ended: date(turn.finishedAt ?? turn.createdAt) ?? .distantPast, created: date(turn.createdAt) ?? .distantPast)
+            let created = date(turn.createdAt) ?? .distantPast
+            return (turn: turn, ended: turn.finishedAt.flatMap(date) ?? created, created: created)
         }
         return keyed.max { lhs, rhs in
             if lhs.ended != rhs.ended { return lhs.ended < rhs.ended }

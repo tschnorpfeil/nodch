@@ -176,6 +176,7 @@ extension ClientChecks {
         guard case .asks(let asked) = session.store.state, let choice = asked.question?.choices.first else {
             check(false, "ask_user: the session shows the card question"); return
         }
+        ClientStub.configure { request in .init(body: request.httpMethod == "POST" ? picked : askUserFixture(interaction: "selected")) }
         try await session.answer(question: asked, choices: [choice], text: "")
         let posts = ClientStub.requests.filter { $0.httpMethod == "POST" }
         let body = posts.first.map { try? JSONSerialization.jsonObject(with: requestBody($0)) as? [String: Any] } ?? nil
