@@ -3,7 +3,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cache="${TMPDIR:-/tmp}/nodch-contract"
 nod="$cache/nod"
-revision=407cc0526bb99612d37700005ec452c76009edb6 # nod-v0.10.5
+revision=c3771194929c3579e9d57acdf2145a773ab3fda0 # nod-v0.10.8
 # Nod declares engines.node >=24.21.0 at this revision.
 node_version=$(node -v 2>/dev/null || true)
 if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 24 || (a === 24 && b >= 21) ? 0 : 1)' 2>/dev/null; then
