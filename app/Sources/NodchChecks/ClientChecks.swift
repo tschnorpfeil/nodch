@@ -161,7 +161,8 @@ import NodchCore
     /// quiet scheduled or event run (`NO_REPLY`) succeeds without a message.
     static func parallelTurnChecks(now: Date) {
         typealias T = (id: String, status: String, source: String, created: String, finished: String?)
-        func state(_ turns: [T], messages: [(turn: String, text: String)] = [], cleared: String? = nil) throws -> NodState {
+        func state(_ turns: [T], messages: [(turn: String, text: String)] = [], activity: [[String: Any]] = [],
+                   cleared: String? = nil) throws -> NodState {
             let turnJSON: [[String: Any]] = turns.map { turn in
                 ["id": turn.id, "status": turn.status, "source": turn.source, "createdAt": "2026-11-13T08:\(turn.created):00.000Z",
                  "finishedAt": turn.finished.map { "2026-11-13T08:\($0):00.000Z" } ?? NSNull(),
@@ -171,7 +172,7 @@ import NodchCore
                 ["id": "m\(index)", "role": "assistant", "text": message.text, "turnId": message.turn,
                  "createdAt": "2026-11-13T08:30:0\(index).000Z"]
             }
-            var json: [String: Any] = ["threadId": "thread", "messages": messageJSON, "turns": turnJSON, "activity": [] as [Any]]
+            var json: [String: Any] = ["threadId": "thread", "messages": messageJSON, "turns": turnJSON, "activity": activity]
             if let cleared { json["chatClearedAt"] = cleared }
             return try .decode(JSONSerialization.data(withJSONObject: json))
         }
@@ -191,8 +192,13 @@ import NodchCore
 
             var worked = mapper
             _ = worked.map(try state([chat, task("failed", "07"), ("next", "running", "user", "08", nil)]), now: now)
-            check(worked.map(failed, now: now) == .rest, "turns: new work drops the failure on show")
+            let nextDone = try state([chat, task("failed", "07"), ("next", "succeeded", "user", "08", "09")],
+                                     messages: [chatText, ("next", "Next answer")])
+            check(worked.map(nextDone, now: now) == .done(summary: "Next answer", took: 60)
+                  && worked.map(nextDone, now: now.addingTimeInterval(5)) == .rest,
+                  "turns: new work that finishes replaces the failure with done and then rests")
             var cancelled = mapper
+            _ = cancelled.map(try state([chat, task("failed", "07"), ("stop", "running", "user", "08", nil)]), now: now)
             check(cancelled.map(try state([chat, task("failed", "07"), ("stop", "cancelled", "user", "08", "09")]), now: now) == .rest,
                   "turns: a cancelled turn drops the failure on show")
             var succeeded = mapper
@@ -215,15 +221,36 @@ import NodchCore
                 check(quiet.map(try state([chat, ("run", "succeeded", source, "00", "07")], messages: [chatText]), now: now) == .rest,
                       "turns: a quiet \(source) run without a message stays at rest")
                 var keepsFailure = mapper
-                check(keepsFailure.map(try state([chat, task("failed", "07"), ("run", "succeeded", source, "08", "09")], messages: [chatText]),
-                                       now: now) == .failed(message: "Task task broke"),
-                      "turns: a quiet \(source) run does not drop an active failure")
+                let bgActivity: [[String: Any]] = [["turnId": "run", "taskId": NSNull(), "title": "Quiet check", "step": NSNull(),
+                                                    "site": NSNull(), "since": "2026-11-13T08:08:00.000Z", "doing": "model",
+                                                    "background": true]]
+                if case .working = keepsFailure.map(try state([chat, task("failed", "07"), ("run", "running", source, "08", nil)],
+                                                              messages: [chatText], activity: bgActivity), now: now) {
+                    check(keepsFailure.map(try state([chat, task("failed", "07"), ("run", "succeeded", source, "08", "09")],
+                                                     messages: [chatText]), now: now) == .failed(message: "Task task broke"),
+                          "turns: a quiet \(source) run passing through running does not drop an active failure")
+                } else { check(false, "turns: quiet \(source) run shows as working while running") }
             }
             var brief = NodStateMapper(doneDuration: 2)
             _ = brief.map(try state([chat, ("run", "running", "schedule", "00", nil)], messages: [chatText]), now: now)
             check(brief.map(try state([chat, ("run", "succeeded", "schedule", "00", "07")], messages: [chatText, ("run", "Your brief")]),
                              now: now) == .done(summary: "Your brief", took: 420),
                   "turns: a scheduled run with a message shows done")
+
+            // A parallel task that fails while another turn is still running still surfaces once work ends.
+            var midWork = NodStateMapper(doneDuration: 2)
+            let liveChat: [[String: Any]] = [["turnId": "chat", "taskId": NSNull(), "title": NSNull(), "step": "Writing",
+                                              "site": NSNull(), "since": "2026-11-13T08:05:00.000Z", "doing": "model"]]
+            _ = midWork.map(try state([task("running", nil), ("chat", "running", "user", "05", nil)], activity: liveChat), now: now)
+            if case .working = midWork.map(try state([task("failed", "06"), ("chat", "running", "user", "05", nil)], activity: liveChat), now: now) {
+                check(midWork.map(try state([task("failed", "06"), ("chat", "succeeded", "user", "05", "07")],
+                                            messages: [chatText]), now: now) == .failed(message: "Task task broke"),
+                      "turns: a parallel failure during other work surfaces once that work ends")
+                check(midWork.map(try state([task("failed", "06"), ("chat", "succeeded", "user", "05", "07"),
+                                             ("after", "succeeded", "user", "08", "09")],
+                                            messages: [chatText, ("after", "Fresh")]), now: now) == .done(summary: "Fresh", took: 60),
+                      "turns: once shown, a later succeeded turn clears the failure")
+            } else { check(false, "turns: running chat stays working while parallel task fails") }
 
             var both = NodStateMapper(doneDuration: 2)
             _ = both.map(try state([task("running", nil), ("other", "running", "task", "01", nil)]), now: now)

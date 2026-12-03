@@ -125,6 +125,9 @@ public struct NodStateMapper: Sendable {
     private var planningSince: Date?
     /// A turn seen failing while connected; failures from before connecting or from proactive turns stay quiet.
     private var failedTurn: String?
+    /// Whether the latched `failedTurn` has been shown to the person yet; an unseen parallel failure survives a
+    /// concurrent turn finishing so it still surfaces once work ends.
+    private var failedShown = false
     public var doneDuration: TimeInterval
 
     public init(doneDuration: TimeInterval = 3) { self.doneDuration = doneDuration }
@@ -133,7 +136,31 @@ public struct NodStateMapper: Sendable {
         defer { previous = state }
         // Another thread, or the same one cleared: nothing seen before belongs to what shows now.
         if previous?.threadId != state.threadId || previous?.chatClearedAt != state.chatClearedAt {
-            doneUntil = nil; doneSummary = nil; doneTook = nil; planningSince = nil; failedTurn = nil; previous = nil
+            doneUntil = nil; doneSummary = nil; doneTook = nil; planningSince = nil; failedTurn = nil; failedShown = false; previous = nil
+        }
+        // Turns that ended since the last state, whichever turn is newest: a parallel task can fail while another
+        // turn still runs or an approval waits. Nothing ended before connecting is announced.
+        if let previous {
+            func changed(to status: String) -> [NodState.Turn] {
+                state.turns.filter { turn in
+                    turn.status == status && previous.turns.first(where: { $0.id == turn.id })?.status != status
+                }
+            }
+            let failed = changed(to: "failed").filter { $0.source != "event" }
+            // A quiet scheduled or event run (Nod's NO_REPLY) ends without anything to show and never drops a failure.
+            let announced = changed(to: "succeeded").filter { turn in
+                !((turn.source == "schedule" || turn.source == "event") && Self.lastShown(state, turn: turn.id) == nil)
+            }
+            if let turn = Self.lastEnded(failed) {
+                failedTurn = turn.id; failedShown = false
+            } else if let turn = Self.lastEnded(announced) {
+                doneUntil = now.addingTimeInterval(doneDuration)
+                doneSummary = Self.lastShown(state, turn: turn.id).flatMap(Self.shownText)
+                doneTook = Self.took(turn)
+                if failedShown { failedTurn = nil; failedShown = false }
+            } else if failedShown, !changed(to: "cancelled").filter({ $0.source != "event" }).isEmpty {
+                failedTurn = nil; failedShown = false
+            }
         }
         let approvals = state.messages.compactMap { message -> PendingApproval? in
             guard message.role == "assistant", let approval = message.approval, approval.state == "pending" else { return nil }
@@ -151,7 +178,7 @@ public struct NodStateMapper: Sendable {
         if let activities = state.activity, !activities.isEmpty {
             let primary = activities.firstIndex(where: { $0.background != true }) ?? 0
             let activity = activities[primary]
-            doneUntil = nil; planningSince = nil; failedTurn = nil
+            doneUntil = nil; planningSince = nil
             let recent = (activity.recent ?? []).compactMap { step -> WorkActivity.RecentStep? in
                 guard let summary = Self.trimmed(step.summary) else { return nil }
                 return .init(id: step.id, summary: summary, site: step.site)
@@ -165,50 +192,27 @@ public struct NodStateMapper: Sendable {
         }
         let planningStep = Self.trimmed(state.planningStep)
         if let running = state.turns.first(where: { $0.status == "running" || $0.status == "queued" }) {
-            doneUntil = nil; planningSince = nil; failedTurn = nil
+            doneUntil = nil; planningSince = nil
             return .working(WorkActivity(title: nil, step: planningStep, site: nil, since: Self.date(running.createdAt) ?? now,
                                          doing: running.status == "queued" ? .queued : .model))
         }
         // A new chat: Nod plans its first tasks before any turn runs.
         if state.planningTasks == true {
-            doneUntil = nil; failedTurn = nil
+            doneUntil = nil
             let since = planningSince ?? now
             planningSince = since
             return .working(WorkActivity(title: nil, step: planningStep ?? "Planning…", site: nil, since: since, doing: .model))
         }
         planningSince = nil
-        // Turns that ended since the last state, whichever turn is newest: a parallel task can end long after a newer
-        // chat turn started. Nothing ended before connecting is announced.
-        if let previous {
-            func changed(to status: String) -> [NodState.Turn] {
-                state.turns.filter { turn in
-                    turn.status == status && previous.turns.first(where: { $0.id == turn.id })?.status != status
-                }
-            }
-            let failed = changed(to: "failed").filter { $0.source != "event" }
-            // A quiet scheduled or event run (Nod's NO_REPLY) ends without anything to show and never drops a failure.
-            let announced = changed(to: "succeeded").filter { turn in
-                !((turn.source == "schedule" || turn.source == "event") && Self.lastShown(state, turn: turn.id) == nil)
-            }
-            if let turn = Self.lastEnded(failed) {
-                failedTurn = turn.id
-            } else if let turn = Self.lastEnded(announced) {
-                doneUntil = now.addingTimeInterval(doneDuration)
-                doneSummary = Self.lastShown(state, turn: turn.id).flatMap(Self.shownText)
-                doneTook = Self.took(turn)
-                failedTurn = nil
-            } else if !changed(to: "cancelled").filter({ $0.source != "event" }).isEmpty {
-                failedTurn = nil
-            }
-        }
         // A question Nod waits on outranks the "done" moment of the turn that asked it and any failure.
         if let asked = openQuestion(state) { doneUntil = nil; return .asks(asked) }
         if let id = failedTurn {
             if let turn = state.turns.first(where: { $0.id == id && $0.status == "failed" }) {
                 doneUntil = nil
+                failedShown = true
                 return .failed(message: turn.error ?? "Nod could not finish this turn.")
             }
-            failedTurn = nil
+            failedTurn = nil; failedShown = false
         }
         if let until = doneUntil, now < until { return .done(summary: doneSummary, took: doneTook) }
         return .rest
