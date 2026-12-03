@@ -7,7 +7,7 @@ Docker, curl and git:
 scripts/contract.sh
 ```
 
-The script clones **unmodified Nod `407cc0526bb99612d37700005ec452c76009edb6` (`nod-v0.10.5`)** into
+The script clones **unmodified Nod `c3771194929c3579e9d57acdf2145a773ab3fda0` (`nod-v0.10.8`)** into
 `$TMPDIR/nodch-contract/nod` (falling back to `/tmp/nodch-contract`). It refuses a
 modified checkout. Dependencies are installed with `npx -y pnpm@10.34.5`; nothing
 is installed globally. Package-manager caches, per-run data and logs stay below
@@ -119,6 +119,9 @@ Sources in the pinned Nod checkout:
   `data`, not an `event:` field. At this revision the public endpoint forwards
   `refresh`, `activity` and `delta`; internal `working` is not forwarded. The
   client accepts `working` as well. Heartbeats are comments every 15 seconds.
+  JSON and text responses of at least 1,024 bytes are compressed with `br` or
+  `gzip` when `Accept-Encoding` allows it (`URLSession` decodes both);
+  `text/event-stream` is excluded.
 - `src/shared/contracts.ts`: pending message approvals take precedence over work
   activity; historical successful turns do not flash done on initial connection.
 - `src/shared/files.ts`, `src/server/app.ts` and `artifacts.ts`: POST `/api/uploads`
@@ -136,16 +139,18 @@ Sources in the pinned Nod checkout:
   no attachments. The real contract sends an attachment-only user message through
   the normal `/api/messages` route; no audio route is used.
 - `src/server/app.ts` (`POST /api/interactions/:id/select`, `POST /api/interactions/:id/dismiss`,
-  `POST /api/messages/:id/dismiss`) and `src/shared/contracts.ts`: open choice cards carry
-  `Message.interaction { id, status }`. Pure choice picks on an open interaction post `{ optionIds }`
-  to `/api/interactions/:id/select`; custom text or older Nod servers keep `POST /api/messages` with
-  `questionAnswer`. Explicit question dismissal posts `{}` to `/api/interactions/:id/dismiss` or
-  `/api/messages/:id/dismiss`. Closed interactions close the question locally; 409/404 refreshes state
-  without retrying.
+  `POST /api/messages/:id/dismiss`), `src/runtime/tools.ts` (`ask_user`) and `src/shared/contracts.ts`:
+  open choice cards carry `Message.interaction { id, status }` and, when `ask_user` passes a
+  `presentation` (`items`, `compare` or `flights`), the card sits on the same question message. Pure
+  choice picks on an open interaction post `{ optionIds }` to `/api/interactions/:id/select`; custom
+  text or older Nod servers keep `POST /api/messages` with `questionAnswer`. Explicit question
+  dismissal posts `{}` to `/api/interactions/:id/dismiss` or `/api/messages/:id/dismiss`. Closed
+  interactions close the question locally; 409/404 refreshes state without retrying.
 - `src/shared/contracts.ts` and `src/server/activity.ts`: `Activity` carries concurrent sessions
   (`taskId`, `scheduleId`, `runId`, `background`) and up to four finished steps in `recent`.
   `MessageApproval` carries optional `cardQuestion` and `decline`; `Message` carries optional `work`
-  and `presentation`; `AppState` carries `chatClearedAt`, `planningTasks` and `planningStep`.
+  and `presentation`; `AppState` carries `chatClearedAt`, `planningTasks` and `planningStep`. Quiet
+  scheduled runs (`NO_REPLY`) finish with `succeeded` and no assistant message.
 - `docs/src/content/docs/connect/local-models.mdx` and `src/providers/pi/`: the
   compatible provider uses `/v1/models` and OpenAI chat completions, including
   streamed tool calls. `NOD_TRUST_MODEL=selected` keeps all model calls on the
@@ -155,11 +160,11 @@ Deterministic, network-free checks are part of `swift run --package-path app
 NodchChecks`. A `URLProtocol` fixture covers SSE reconnects, event-triggered
 refreshes, coalescing, authentication failures, mutation bodies and no retries.
 
-## Latest acceptance output (2026-11-30)
+## Latest acceptance output (2026-12-03)
 
 `swift build --package-path app` and `swift run --package-path app NodchChecks`
 exited 0 (`All checks passed.`). `scripts/contract.sh` exited 0 against the
-pinned, unmodified Nod (`nod-v0.10.5`):
+pinned, unmodified Nod (`nod-v0.10.8`):
 
 ```text
 PASS without credentials -> 401
@@ -174,7 +179,7 @@ PASS upload text file -> Artifact with id, name, MIME and size
 PASS send attachment without text -> accepted
 PASS GET state with uploaded attachment -> 200
 PASS GET state -> sent message carries uploaded attachment
-PASS Nod pinned revision -> 407cc0526bb99612d37700005ec452c76009edb6
+PASS Nod pinned revision -> c3771194929c3579e9d57acdf2145a773ab3fda0
 PASS Nod git status --porcelain -> clean
 ```
 
