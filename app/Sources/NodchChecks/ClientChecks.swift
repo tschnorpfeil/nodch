@@ -24,7 +24,7 @@ import NodchCore
         check(batch.append(Data("data: a\n\ndata: b\n\n".utf8)).map(\.data) == ["a", "b"], "SSE multiple events in one chunk")
     }
 
-    // Matches src/shared/contracts.ts and GET /api/state at Nod v0.10.5 (407cc05).
+    // Matches src/shared/contracts.ts and GET /api/state at Nod v0.10.8 (c377119).
     static func fixture(status: String = "succeeded", approval: String? = nil, activity: Bool = false,
                         thread: String = "00000000-0000-4000-8000-000000000001") -> Data {
         let card = approval.map { ",\"approval\":{\"id\":\"00000000-0000-4000-8000-000000000004\",\"state\":\"\($0)\",\"title\":\"Pause notifications?\",\"app\":\"Nod\",\"slug\":\"nod\",\"fields\":[{\"label\":\"Paused\",\"value\":\"Yes\"}],\"body\":\"Preview\",\"bodyCut\":true}" } ?? ""
@@ -100,6 +100,7 @@ import NodchCore
             check(fresh.map(try .decode(fixture(thread: "another-thread"))) == .rest, "thread change does not announce old completion")
             v0105MappingChecks(now: now)
             parallelMappingChecks(now: now)
+            parallelTurnChecks(now: now)
         } catch { check(false, "JSON fixtures decode: \(error)") }
     }
 
@@ -154,6 +155,85 @@ import NodchCore
             check(try Set(map([chat, task, task])?.alsoRunning.map(\.id) ?? []).count == 2,
                   "parallel: repeated turn ids stay distinct")
         } catch { check(false, "parallel fixtures decode: \(error)") }
+    }
+
+    /// Turns end in any order at Nod v0.10.8 (c377119): a parallel task can fail or finish after a newer chat turn, and a
+    /// quiet scheduled or event run (`NO_REPLY`) succeeds without a message.
+    static func parallelTurnChecks(now: Date) {
+        typealias T = (id: String, status: String, source: String, created: String, finished: String?)
+        func state(_ turns: [T], messages: [(turn: String, text: String)] = [], cleared: String? = nil) throws -> NodState {
+            let turnJSON: [[String: Any]] = turns.map { turn in
+                ["id": turn.id, "status": turn.status, "source": turn.source, "createdAt": "2026-11-13T08:\(turn.created):00.000Z",
+                 "finishedAt": turn.finished.map { "2026-11-13T08:\($0):00.000Z" } ?? NSNull(),
+                 "error": turn.status == "failed" ? "Task \(turn.id) broke" : NSNull()]
+            }
+            let messageJSON: [[String: Any]] = messages.enumerated().map { index, message in
+                ["id": "m\(index)", "role": "assistant", "text": message.text, "turnId": message.turn,
+                 "createdAt": "2026-11-13T08:30:0\(index).000Z"]
+            }
+            var json: [String: Any] = ["threadId": "thread", "messages": messageJSON, "turns": turnJSON, "activity": [] as [Any]]
+            if let cleared { json["chatClearedAt"] = cleared }
+            return try .decode(JSONSerialization.data(withJSONObject: json))
+        }
+        // The chat turn started after the task and finished first.
+        let chat: T = ("chat", "succeeded", "user", "05", "06")
+        let task = { (status: String, finished: String?) -> T in ("task", status, "task", "00", finished) }
+        let chatText = (turn: "chat", text: "Chat answer")
+        do {
+            let running = try state([chat, task("running", nil)], messages: [chatText])
+            let failed = try state([chat, task("failed", "07")], messages: [chatText])
+            var mapper = NodStateMapper(doneDuration: 2)
+            _ = mapper.map(running, now: now)
+            check(mapper.map(failed, now: now) == .failed(message: "Task task broke"),
+                  "turns: an older parallel task that fails shows although a newer chat turn exists")
+            check(mapper.map(failed, now: now.addingTimeInterval(60)) == .failed(message: "Task task broke"),
+                  "turns: the failure stays on show across idle refreshes")
+
+            var worked = mapper
+            _ = worked.map(try state([chat, task("failed", "07"), ("next", "running", "user", "08", nil)]), now: now)
+            check(worked.map(failed, now: now) == .rest, "turns: new work drops the failure on show")
+            var cancelled = mapper
+            check(cancelled.map(try state([chat, task("failed", "07"), ("stop", "cancelled", "user", "08", "09")]), now: now) == .rest,
+                  "turns: a cancelled turn drops the failure on show")
+            var succeeded = mapper
+            check(succeeded.map(try state([chat, task("failed", "07"), ("next", "succeeded", "user", "08", "09")],
+                                         messages: [chatText, ("next", "Next answer")]), now: now) == .done(summary: "Next answer", took: 60),
+                  "turns: a newly succeeded turn replaces the failure with done")
+            var cleared = mapper
+            check(cleared.map(try state([chat, task("failed", "07")], cleared: "2026-11-13T08:10:00.000Z"), now: now) == .rest,
+                  "turns: clearing the chat drops the parallel failure")
+
+            var finishing = NodStateMapper(doneDuration: 2)
+            _ = finishing.map(running, now: now)
+            check(finishing.map(try state([chat, task("succeeded", "07")], messages: [chatText, ("task", "Prices dropped")]), now: now)
+                  == .done(summary: "Prices dropped", took: 420),
+                  "turns: an older parallel task that succeeds shows done with its own summary")
+
+            for source in ["schedule", "event"] {
+                var quiet = NodStateMapper(doneDuration: 2)
+                _ = quiet.map(try state([chat, ("run", "running", source, "00", nil)], messages: [chatText]), now: now)
+                check(quiet.map(try state([chat, ("run", "succeeded", source, "00", "07")], messages: [chatText]), now: now) == .rest,
+                      "turns: a quiet \(source) run without a message stays at rest")
+            }
+            var brief = NodStateMapper(doneDuration: 2)
+            _ = brief.map(try state([chat, ("run", "running", "schedule", "00", nil)], messages: [chatText]), now: now)
+            check(brief.map(try state([chat, ("run", "succeeded", "schedule", "00", "07")], messages: [chatText, ("run", "Your brief")]),
+                             now: now) == .done(summary: "Your brief", took: 420),
+                  "turns: a scheduled run with a message shows done")
+
+            var both = NodStateMapper(doneDuration: 2)
+            _ = both.map(try state([task("running", nil), ("other", "running", "task", "01", nil)]), now: now)
+            check(both.map(try state([task("failed", "07"), ("other", "succeeded", "task", "01", "08")], messages: [("other", "All good")]),
+                           now: now) == .failed(message: "Task task broke"),
+                  "turns: a failure outranks a success in the same snapshot")
+
+            var cold = NodStateMapper()
+            check(cold.map(failed, now: now) == .rest, "turns: a parallel failure from before connecting stays quiet")
+            var event = NodStateMapper()
+            _ = event.map(try state([chat, ("trigger", "running", "event", "00", nil)]), now: now)
+            check(event.map(try state([chat, ("trigger", "failed", "event", "00", "07")]), now: now) == .rest,
+                  "turns: a failed event turn stays quiet")
+        } catch { check(false, "turn fixtures decode: \(error)") }
     }
 
     /// Fields Nod v0.10.5 (407cc05) added: approval card question, decline label and work; activity recent steps and

@@ -72,9 +72,9 @@ extension IslandChecks {
         _ = try? cards.map(NodState.decode(Data(card.utf8)))
         let finished = card.replacingOccurrences(of: "\"status\":\"running\"", with: "\"status\":\"succeeded\"")
         if let state = try? NodState.decode(Data(finished.utf8)), case .done(let summary, _) = cards.map(state) {
-            check(P.line(.done(summary: summary, took: nil)) == "Which laptop? Take the Air. Open in Nod for the full card."
+            check(P.line(.done(summary: summary, took: nil)) == "Which laptop? Take the Air."
                   && cards.answer(state)?.hasRichCard == true,
-                  "answers: a card without text reads by its title and verdict, and says the full card is in Nod")
+                  "answers: a card without text reads by its title and verdict; the card link comes from hasRichCard")
         } else { check(false, "answers: a card without text reads by its title and verdict") }
 
         // The mapper turns an open question into `.asks` once no turn runs.

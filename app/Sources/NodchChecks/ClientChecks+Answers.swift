@@ -8,7 +8,7 @@ extension ClientChecks {
     /// Upper case on purpose: nodch sends it lower case, as Nod's routes expect.
     nonisolated static let interactionID = "00000000-0000-4000-8000-0000000000F1"
 
-    // Matches Message and AppState in src/shared/contracts.ts at Nod v0.10.5 (407cc05). A turn waiting on a question has
+    // Matches Message and AppState in src/shared/contracts.ts at Nod v0.10.8 (c377119). A turn waiting on a question has
     // status "waiting" (src/server/answer-choices.ts `pendingAnswerChoicesSql`). `interaction`: the status of the
     // question's card interaction, nil for an older Nod without one.
     nonisolated static func answerFixture(pending: Bool? = true, listed: Bool = false, running: Bool = true,
@@ -75,6 +75,8 @@ extension ClientChecks {
                       "interaction: a \(status) interaction closes the question despite answerChoicesPending and the pending list")
             }
             presentationMappingChecks()
+            askUserMappingChecks()
+            openQuestionChecks()
         } catch { check(false, "answer fixtures decode: \(error)") }
     }
 
@@ -91,22 +93,95 @@ extension ClientChecks {
             let compare = #"{"type":"compare","title":" Which laptop? ","columns":[{"label":"A"}],"rows":[],"verdict":"Take the Air.","note":"Prices from today."}"#
             let card = mapper.answer(try .decode(Data(cardState(compare).utf8)))
             check(card?.id.hasSuffix("21") == true && card?.hasRichCard == true && card?.work == NodWork(kind: .task, title: "Flight watch")
-                  && card?.text == "**Which laptop?**\n\nTake the Air.\n\nPrices from today.\n\n*Open in Nod for the full card.*",
-                  "presentation: a card without text becomes a short Markdown summary that points to Nod")
+                  && card?.text == "**Which laptop?**\n\nTake the Air.\n\nPrices from today." && card?.cardTitle == nil,
+                  "presentation: a card without text becomes a short Markdown summary; the title is its heading, not cardTitle")
             let caption = mapper.answer(try .decode(Data(cardState(#"{"type":"facts","title":{"odd":1},"caption":"Three facts"}"#).utf8)))
-            check(caption?.text == "Three facts\n\n*Open in Nod for the full card.*", "presentation: a caption alone is enough; a title of another shape is ignored")
+            check(caption?.text == "Three facts" && caption?.cardTitle == nil, "presentation: a caption alone is enough; a title of another shape is ignored")
             let empty = mapper.answer(try .decode(Data(cardState(#"{"type":"items","title":"  ","items":[]}"#).utf8)))
             check(empty?.text == "Earlier" && empty?.hasRichCard == false, "presentation: a card without usable text is skipped as blank")
             let odd = mapper.answer(try .decode(Data(cardState(#"["not","a","card"]"#).utf8)))
             check(odd?.text == "Earlier", "presentation: a presentation of another shape still decodes and is skipped")
             let texted = mapper.answer(try .decode(Data(cardState(#"{"type":"draft","title":"Reply"}"#, text: "Here is the draft.").utf8)))
-            check(texted?.text == "Here is the draft." && texted?.hasRichCard == true, "presentation: Nod's own text wins over the summary")
+            check(texted?.text == "Here is the draft." && texted?.hasRichCard == true && texted?.cardTitle == "Reply",
+                  "presentation: Nod's own text wins over the summary, and the card's title comes along")
+            for title in [#""  ""#, #"{"odd":1}"#, "null"] {
+                let untitled = mapper.answer(try .decode(Data(cardState(#"{"type":"items","title":\#(title),"items":[]}"#, text: "Pick one.").utf8)))
+                check(untitled?.hasRichCard == true && untitled?.cardTitle == nil, "presentation: a card title \(title) leaves cardTitle nil")
+            }
             var done = NodStateMapper()
             _ = done.map(try .decode(Data(cardState(compare, turn: "running").utf8)))
             if case .done(let summary, _) = done.map(try .decode(Data(cardState(compare).utf8))) {
                 check(summary?.hasPrefix("**Which laptop?**") == true, "presentation: done names the card's summary")
             } else { check(false, "presentation: done names the card's summary") }
         } catch { check(false, "presentation fixtures decode: \(error)") }
+    }
+
+    /// Nod v0.10.8 (c377119) `ask_user` with a card: the question message carries its text, a `presentation` (`items`
+    /// or `compare`; flights arrive as items), the choices, `answerChoicesPending` and an open interaction.
+    nonisolated static func askUserFixture(card: String = "items", interaction: String = "open") -> Data {
+        let id = "00000000-0000-4000-8000-0000000000"
+        let presentation = card == "compare"
+            ? #"{"type":"compare","title":" Which **laptop**? ","columns":[{"label":"Air"},{"label":"Pro"}],"rows":[]}"#
+            : #"{"type":"items","title":"Flights to *Lisbon*","items":[{"title":"TP 1"},{"title":"LH 2"}]}"#
+        return Data("""
+        {"threadId":"\(id)01","pendingAnswerChoiceMessageIds":[],"messages":[{"id":"\(questionID)","role":"assistant","text":"Which one should I book?","turnId":"\(id)a2","createdAt":"2026-11-13T08:02:00.000Z","presentation":\(presentation),"answerChoices":{"options":[{"id":"\(soonID)","label":"TP 1"},{"id":"\(laterID)","label":"LH 2"}],"multiple":false},"answerChoicesPending":true,"interaction":{"id":"\(interactionID)","status":"\(interaction)"}}],"turns":[{"id":"\(id)a2","status":"waiting","source":"user","createdAt":"2026-11-13T08:00:00.000Z","finishedAt":null,"error":null}],"activity":[]}
+        """.utf8)
+    }
+
+    static func askUserMappingChecks() {
+        do {
+            for (card, title) in [("items", "Flights to Lisbon"), ("compare", "Which laptop?")] {
+                var mapper = NodStateMapper()
+                if case .asks(let asked) = mapper.map(try .decode(askUserFixture(card: card))) {
+                    check(asked.id == questionID && asked.text == "Which one should I book?" && asked.hasRichCard && asked.cardTitle == title
+                          && asked.question?.interactionID == interactionID && asked.question?.choices.map(\.label) == ["TP 1", "LH 2"],
+                          "ask_user: a question with a \(card) card asks with its text, plain card title and interaction")
+                } else { check(false, "ask_user: a question with a \(card) card maps to asks") }
+            }
+            var closed = NodStateMapper()
+            check(closed.map(try .decode(askUserFixture(interaction: "selected"))) == .rest,
+                  "ask_user: a closed interaction closes the card question")
+        } catch { check(false, "ask_user fixtures decode: \(error)") }
+    }
+
+    /// A question from a parallel task stays open after a newer plain answer from another turn.
+    static func openQuestionChecks() {
+        func state(pending: Bool = true, interaction: String = "open") throws -> NodState {
+            let id = "00000000-0000-4000-8000-0000000000"
+            return try .decode(Data("""
+            {"threadId":"\(id)01","messages":[{"id":"\(questionID)","role":"assistant","text":"Which day?","turnId":"\(id)a2","createdAt":"2026-11-13T08:02:00.000Z","answerChoices":{"options":[{"id":"\(soonID)","label":"Friday"}],"multiple":false},"answerChoicesPending":\(pending),"interaction":{"id":"\(interactionID)","status":"\(interaction)"},"work":{"kind":"task","id":"\(id)e1","title":"Trip"}},{"id":"\(id)30","role":"assistant","text":"Your inbox is clear.","turnId":"\(id)a3","createdAt":"2026-11-13T08:05:00.000Z"}],"turns":[{"id":"\(id)a2","status":"waiting","source":"task","createdAt":"2026-11-13T08:00:00.000Z","finishedAt":null,"error":null},{"id":"\(id)a3","status":"succeeded","source":"user","createdAt":"2026-11-13T08:04:00.000Z","finishedAt":"2026-11-13T08:05:00.000Z","error":null}],"activity":[]}
+            """.utf8))
+        }
+        do {
+            var mapper = NodStateMapper()
+            let open = try state()
+            if case .asks(let asked) = mapper.map(open) {
+                check(asked.id == questionID && asked.question?.interactionID == interactionID && asked.work == NodWork(kind: .task, title: "Trip"),
+                      "open question: an older task question still asks after a newer plain answer")
+            } else { check(false, "open question: an older task question still asks after a newer plain answer") }
+            let latest = mapper.answer(open)
+            check(latest?.id.hasSuffix("30") == true && latest?.question == nil, "open question: the latest answer stays Nod's newest message")
+            for (name, closed) in [("a selected interaction", try state(interaction: "selected")), ("a cleared pending flag", try state(pending: false))] {
+                var fresh = mapper
+                check(fresh.map(closed) == .rest, "open question: \(name) stops asking")
+            }
+        } catch { check(false, "open question fixtures decode: \(error)") }
+    }
+
+    /// The `ask_user` card question answers through its interaction: one pick posts once to the select route.
+    static func askUserSelectChecks(session: NodSession) async throws {
+        let picked = Data(#"{"interactionId":"00000000-0000-4000-8000-0000000000f1","status":"selected","selectedOptionIds":["x"],"alreadySelected":false,"submitted":{"threadId":"thread","turnId":"turn","messageId":"message"}}"#.utf8)
+        ClientStub.configure { request in .init(body: request.httpMethod == "POST" ? picked : askUserFixture()) }
+        try await session.refresh()
+        guard case .asks(let asked) = session.store.state, let choice = asked.question?.choices.first else {
+            check(false, "ask_user: the session shows the card question"); return
+        }
+        try await session.answer(question: asked, choices: [choice], text: "")
+        let posts = ClientStub.requests.filter { $0.httpMethod == "POST" }
+        let body = posts.first.map { try? JSONSerialization.jsonObject(with: requestBody($0)) as? [String: Any] } ?? nil
+        check(posts.map { $0.url?.path } == ["/api/interactions/\(interactionID.lowercased())/select"] && body?["optionIds"] as? [String] == [soonID],
+              "ask_user: a pick on the card question posts once to the interaction's select route")
+        try await eventually { ClientStub.requests.contains { $0.url?.path == "/api/state" } }
     }
 
     static func answerChecks() async throws {
@@ -127,7 +202,7 @@ extension ClientChecks {
         check(answer.id == questionID, "session publishes the answer on refresh")
         let soon = question.choices[0], later = question.choices[1]
 
-        // Nod v0.10.5 (407cc05) src/server/thread.ts: only picks → text == choiceAnswerText(picks); picks + custom →
+        // Nod v0.10.8 (c377119) src/server/thread.ts: only picks → text == choiceAnswerText(picks); picks + custom →
         // writtenAnswer(picks, text) is nonempty; custom only → nonempty text. All need replyToMessageId.
         let cases: [(String, [NodQuestion.Choice], String, String, [String]?, Bool?)] = [
             ("only picks", [later, soon], "", "Tomorrow: Friday morning\nLater", [soonID, laterID], nil),
@@ -180,9 +255,10 @@ extension ClientChecks {
         }
         try await interactionChecks(session: session, client: client, base: answer)
         try await dismissChecks(session: session, client: client, base: answer)
+        try await askUserSelectChecks(session: session)
     }
 
-    /// Picks without own words on an open card interaction go to `POST /api/interactions/:id/select` (Nod v0.10.5
+    /// Picks without own words on an open card interaction go to `POST /api/interactions/:id/select` (Nod v0.10.8
     /// src/server/app.ts), once; everything else still answers with `POST /api/messages`.
     static func interactionChecks(session: NodSession, client: NodClient, base: NodAnswer) async throws {
         guard let choices = base.question?.choices else { check(false, "interaction: base question"); return }

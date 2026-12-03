@@ -2,7 +2,7 @@ import Foundation
 import NodchCore
 
 extension ClientChecks {
-    /// Stop reaches Nod once, on the route its scope names: `POST /api/tasks/:id/stop` for a task (Nod v0.10.5 (407cc05)
+    /// Stop reaches Nod once, on the route its scope names: `POST /api/tasks/:id/stop` for a task (Nod v0.10.8 (c377119)
     /// src/server/tasks.ts), `POST /api/thread/stop` for all work (src/server/app.ts). A failed task stop is never
     /// repeated or widened.
     static func stopChecks() async throws {
