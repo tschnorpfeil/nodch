@@ -207,7 +207,21 @@ enum IslandSamples {
                                         work: NodWork(kind: .task, title: "Flight watch: Berlin → Lisbon"))
     /// An answer Nod shows as a rich card: the island has only nodch's short summary of it.
     static let richCard = NodAnswer(id: "demo-answer-2", text: "Wetter morgen: 14 °C, leichter Regen am Nachmittag.",
-                                    at: Date(), work: NodWork(kind: .schedule, title: "Morning briefing"), hasRichCard: true)
+                                    at: Date(), work: NodWork(kind: .schedule, title: "Morning briefing"), hasRichCard: true,
+                                    cardTitle: "Berlin weather")
+    /// A rich card with no accompanying text: nodch summarised its heading, lead and footnote, so no card title repeats below.
+    static let richCardSummary = NodAnswer(id: "demo-answer-3", text: "**Which laptop?**\n\nTake the Air.\n\nPrices from today.",
+                                           at: Date(), work: NodWork(kind: .task, title: "Laptop comparison"),
+                                           hasRichCard: true, cardTitle: nil)
+    /// A Nod v0.10.8 card-picking question: a presentation card sits beside the choices.
+    static let cardQuestion = NodAnswer(id: "demo-question-4", text: "Which flight works best?",
+                                        at: Date(), question: NodQuestion(choices: [
+                                            .init(id: "f1", label: "TAP TP 535", detail: "08:15 – 11:05 · direct · 189 €"),
+                                            .init(id: "f2", label: "Lufthansa LH 1168", detail: "13:40 – 18:15 · 1 stop · 164 €"),
+                                            .init(id: "f3", label: "Eurowings EW 8600", detail: "17:20 – 20:10 · direct · 212 €"),
+                                        ], multiple: false, interactionID: "demo-interaction-1"),
+                                        work: NodWork(kind: .task, title: "Lisbon trip"),
+                                        hasRichCard: true, cardTitle: "Flights Berlin → Lisbon")
     static let picks = NodAnswer(id: "demo-question-2", text: "Welche E-Mails soll ich archivieren?", at: Date(),
                                  question: NodQuestion(choices: [
                                      .init(id: "p1", label: "Newsletter"), .init(id: "p2", label: "Benachrichtigungen"),

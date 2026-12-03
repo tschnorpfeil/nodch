@@ -459,6 +459,9 @@ struct IslandAnswer: View {
                 IslandMarkdown(text: answer.text)
                     .contextMenu { Button("Copy answer") { model.copyAnswer() } }
             }
+            if answer.hasRichCard {
+                IslandRichCardLink(title: answer.cardTitle) { model.openNod() }
+            }
             if let question = answer.question {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(question.choices) { choice in choiceButton(choice, multiple: question.multiple) }
@@ -529,6 +532,86 @@ struct IslandAnswer: View {
         .buttonStyle(IslandChoiceButtonStyle(ticked: ticked, highlighted: highlighted))
         .accessibilityLabel(choice.label)
         .accessibilityAddTraits(ticked ? .isSelected : [])
+    }
+}
+
+/// Compact clickable link to open Nod's full rich card (`Message.presentation`).
+private struct IslandRichCardLink: View {
+    let title: String?
+    let action: () -> Void
+
+    private var trimmedTitle: String? {
+        guard let title else { return nil }
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : clean
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "rectangle.on.rectangle")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(IslandStyle.accent)
+                    .accessibilityHidden(true)
+                if let cardTitle = trimmedTitle {
+                    Text(cardTitle)
+                        .font(IslandStyle.small.weight(.medium))
+                        .foregroundStyle(IslandStyle.white(IslandStyle.primary))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    HStack(spacing: 3) {
+                        Text("Full card in Nod")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 8.5, weight: .bold))
+                    }
+                    .font(IslandStyle.caption.weight(.semibold))
+                    .foregroundStyle(IslandStyle.accent)
+                    .fixedSize()
+                } else {
+                    Text("Full card in Nod")
+                        .font(IslandStyle.small.weight(.medium))
+                        .foregroundStyle(IslandStyle.accent)
+                        .fixedSize()
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(IslandStyle.accent.opacity(0.85))
+                }
+            }
+        }
+        .buttonStyle(IslandRichCardButtonStyle())
+        .help("Open the full card in Nod (⌘↩)")
+        .accessibilityLabel(trimmedTitle.map { "\($0). Open full card in Nod" } ?? "Open full card in Nod")
+        .accessibilityHint("Command-Return")
+    }
+}
+
+private struct IslandRichCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        IslandRichCardRow(label: configuration.label, isPressed: configuration.isPressed)
+    }
+}
+
+private struct IslandRichCardRow<Label: View>: View {
+    let label: Label
+    let isPressed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Without Xcode there is no SwiftUI macro plugin: `@State` is spelled out.
+    private let hoverState = State(initialValue: false)
+    private var hovering: Bool { hoverState.wrappedValue }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: IslandStyle.wellRadius - 2, style: .continuous)
+        label
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(IslandStyle.white(isPressed ? 0.18 : hovering ? 0.14 : 0.08)))
+            .contentShape(shape)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isPressed)
+            .onHover { hoverState.wrappedValue = $0 }
     }
 }
 
